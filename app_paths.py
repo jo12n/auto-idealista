@@ -141,6 +141,27 @@ def set_configured_excel_path(excel_path: Path, config_file: Path = CONFIG_FILE)
     return resolved
 
 
+def get_configured_input_dir(config_file: Path = CONFIG_FILE) -> Path:
+    """
+    Devuelve la carpeta raíz donde viven las carpetas de Zonas y Promociones:
+      1. `input_dir` guardado en `config.json` (en equipos instalados:
+         `<Escritorio>\\promociones auto-idealista`).
+      2. `BASE_DIR / html_entrada` por defecto en desarrollo.
+    """
+    cfg = load_app_config(config_file)
+    raw = str(cfg.get("input_dir") or "").strip()
+    if raw:
+        return Path(raw)
+    return INPUT_DIR
+
+
+def set_configured_input_dir(input_dir: Path, config_file: Path = CONFIG_FILE) -> Path:
+    resolved = input_dir.resolve()
+    resolved.mkdir(parents=True, exist_ok=True)
+    save_app_config({"input_dir": str(resolved)}, config_file=config_file)
+    return resolved
+
+
 def read_gemini_api_key(env_file: Path = ENV_FILE) -> str:
     """Lee `GEMINI_API_KEY` desde `.env` o desde las variables de entorno."""
     if env_file.is_file():

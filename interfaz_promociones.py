@@ -919,7 +919,7 @@ class AddPromocionDialog(tk.Toplevel):
 
         tk.Label(
             container,
-            text="Se añadirá a la hoja PROMOCIONES del Excel y se creará su carpeta en html_entrada.",
+            text=f"Se añadirá a la hoja PROMOCIONES del Excel y se creará su carpeta en {self.input_dir.name}.",
             font=("Segoe UI", 9),
             fg=TEXT_MUTED,
             bg=BG_APP,
@@ -1038,7 +1038,7 @@ class AddPromocionDialog(tk.Toplevel):
             text=f"Excel (al final de {zona_upper}):  {code}  ·  Nº {next_num}  ·  {clean_name or '...'}"
         )
         self.preview_path_lbl.configure(
-            text=f"Carpeta: html_entrada\\{clean_folder_name(zona_upper)}\\{folder_name}"
+            text=f"Carpeta: {self.input_dir.name}\\{clean_folder_name(zona_upper)}\\{folder_name}"
         )
 
     def _handle_save(self) -> None:
@@ -1810,7 +1810,7 @@ class PromocionesSelectorApp:
 
         tk.Label(
             left_top,
-            text="1. ZONAS (html_entrada)",
+            text=f"1. ZONAS ({self.input_dir.name})",
             font=("Segoe UI", 10, "bold"),
             fg=TEXT_PRIMARY,
             bg="#F8FAFC",
@@ -1842,6 +1842,20 @@ class PromocionesSelectorApp:
             pady=3,
             cursor="hand2",
             command=self._select_all_zonas,
+        ).pack(side="right", padx=(0, 6))
+
+        tk.Button(
+            left_top,
+            text="📂",
+            font=("Segoe UI", 8),
+            bg="#E9EEF5",
+            fg=TEXT_PRIMARY,
+            activebackground="#DCE4F0",
+            relief="flat",
+            padx=6,
+            pady=3,
+            cursor="hand2",
+            command=lambda: _open_folder_in_explorer(self.input_dir),
         ).pack(side="right", padx=(0, 6))
 
         tk.Frame(left_card, bg=BORDER_COLOR, height=1).pack(fill="x")

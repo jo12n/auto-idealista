@@ -30,7 +30,7 @@ from typing import Any, Callable, Optional
 
 from openpyxl import Workbook, load_workbook
 
-from app_paths import get_app_dir, get_configured_excel_path
+from app_paths import get_app_dir, get_configured_excel_path, get_configured_input_dir
 from estructurar_vivienda_gemini import OUTPUT_KEYS as GEMINI_OUTPUT_KEYS
 from estructurar_vivienda_gemini import procesar_carpeta_gemini
 from exportar_estudio_mercado import (
@@ -798,13 +798,13 @@ def process_selected_promociones(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Extrae texto y descarga planos ("Imagen Plano de piso") de archivos HTML en html_entrada.'
+        description='Extrae texto y descarga planos ("Imagen Plano de piso") de archivos HTML de promociones.'
     )
     parser.add_argument(
         "--input-dir",
         type=Path,
-        default=INPUT_DIR,
-        help=f"Carpeta con zonas/promociones HTML (por defecto: {INPUT_DIR}).",
+        default=None,
+        help="Carpeta raíz con zonas/promociones (por defecto usa la ruta configurada en config.json o html_entrada).",
     )
     parser.add_argument(
         "--file",
@@ -818,6 +818,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Excel con la hoja PROMOCIONES (por defecto usa la ruta guardada en config.json).",
     )
+    parser.add_argument(
+        "--sync-only",
+        action="store_true",
+        help="Sincroniza las carpetas de zonas y promociones desde el Excel y sale sin abrir la interfaz.",
+    )
     return parser.parse_args()
 
 
@@ -825,7 +830,7 @@ def main() -> int:
     args = parse_args()
     logger = setup_logging()
 
-    input_dir: Path = args.input_dir
+    input_dir: Path = args.input_dir or get_configured_input_dir()
     input_dir.mkdir(parents=True, exist_ok=True)
     promos_excel: Path = args.promociones_excel or get_configured_excel_path()
 
@@ -839,6 +844,9 @@ def main() -> int:
             )
         except Exception:
             logger.exception("Error revisando nuevas zonas/promociones en el Excel.")
+
+    if args.sync_only:
+        return 0
 
     if args.file:
         raw_target = Path(args.file)

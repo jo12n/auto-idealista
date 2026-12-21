@@ -9,9 +9,10 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
+#define MyPromosFolderName "promociones auto-idealista"
 
 [Setup]
 AppId={{8D6B4F1C-2A7E-4B9E-9A3C-5E4B2F91D701}
@@ -39,7 +40,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "desktopicon"; Description: "Crear un acceso directo en el Escritorio"; GroupDescription: "Accesos directos:"
 
 [Dirs]
-Name: "{app}\html_entrada"
+Name: "{userdesktop}\{#MyPromosFolderName}"
 Name: "{app}\logs"
 Name: "{app}\plantilla"
 
@@ -73,6 +74,7 @@ Name: "{group}\Desinstalar {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; WorkingDir: "{app}"; Comment: "Selector gráfico y procesador de promociones Idealista"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"" --sync-only"; WorkingDir: "{app}"; StatusMsg: "Creando carpeta '{#MyPromosFolderName}' con todas las zonas y promociones en el Escritorio..."; Flags: runhidden
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; Description: "Ejecutar {#MyAppName} ahora"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -178,6 +180,7 @@ var
   DefaultExcel: String;
   TemplateExcel: String;
   TargetExcel: String;
+  PromosDesktopDir: String;
   ConfigPath: String;
   ConfigJson: String;
 begin
@@ -192,17 +195,22 @@ begin
       SaveStringToFile(EnvPath, EnvContent, False);
     end;
 
-    // 2. Configurar Excel elegido o crear copia desde {app}\plantilla\
+    // 2. Configurar Excel elegido (o crear copia desde {app}\plantilla\) y carpeta
+    //    de promociones en el Escritorio ("promociones auto-idealista")
     ChosenExcel := Trim(ExcelPage.Values[0]);
     DefaultExcel := ExpandConstant('{app}\{#MyExcelFilename}');
     TemplateExcel := ExpandConstant('{app}\plantilla\{#MyExcelFilename}');
+    PromosDesktopDir := ExpandConstant('{userdesktop}\{#MyPromosFolderName}');
     ConfigPath := ExpandConstant('{app}\config.json');
+
+    ForceDirectories(PromosDesktopDir);
 
     if ChosenExcel <> '' then
     begin
       TargetExcel := ChosenExcel;
       ConfigJson := '{' + #13#10 +
-        '  "excel_path": "' + JsonEscape(TargetExcel) + '"' + #13#10 +
+        '  "excel_path": "' + JsonEscape(TargetExcel) + '",' + #13#10 +
+        '  "input_dir": "' + JsonEscape(PromosDesktopDir) + '"' + #13#10 +
         '}' + #13#10;
       SaveStringToFile(ConfigPath, ConfigJson, False);
     end
@@ -214,7 +222,8 @@ begin
         CopyFile(TemplateExcel, DefaultExcel, False);
       end;
       ConfigJson := '{' + #13#10 +
-        '  "excel_path": "' + JsonEscape(TargetExcel) + '"' + #13#10 +
+        '  "excel_path": "' + JsonEscape(TargetExcel) + '",' + #13#10 +
+        '  "input_dir": "' + JsonEscape(PromosDesktopDir) + '"' + #13#10 +
         '}' + #13#10;
       SaveStringToFile(ConfigPath, ConfigJson, False);
     end;
