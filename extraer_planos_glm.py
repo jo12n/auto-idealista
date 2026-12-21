@@ -65,10 +65,27 @@ PORTAL_KEYWORDS = (
     "escalera",
     "esc",
     "planta",
+    "puerta",
     "vivienda",
     "edicion",
     "fecha",
 )
+
+LEGAL_DISCLAIMER_PHRASES = (
+    "documentacion grafica",
+    "no constituye documento",
+    "caracter meramente",
+    "sujeto a modificaciones",
+    "todas las superficies incluidas",
+    "el presente plano es orientativo",
+    "mobiliario, electrodomesticos",
+)
+
+INVALID_VIVIENDA_TOKENS = {
+    "y", "e", "o", "u", "de", "del", "el", "la", "los", "las",
+    "en", "con", "sin", "por", "para", "un", "una", "su", "al",
+    "que", "es", "son", "no", "si", "ni", "se",
+}
 
 JSON_EXTRACTION_PROMPT = """Eres un extractor experto de planos inmobiliarios españoles.
 Analiza las imágenes proporcionadas del plano y devuelve EXCLUSIVAMENTE un objeto JSON válido (sin bloques Markdown, sin ```json, sin explicaciones antes ni después) con exactamente estas claves:
@@ -489,9 +506,9 @@ def _bbox_containment_ratio(
 def _extract_portal_lines(cluster_boxes: list[TextBox]) -> list[TextBox]:
     """
     Si el portal está en el mismo clúster que la tabla de superficies, extrae solo
-    las líneas de cabecera de portal/planta/escalera/fecha (y sus cajas en la misma fila).
+    las líneas de cabecera de portal/planta/escalera/puerta/fecha (y sus cajas en la misma fila).
     """
-    strict_portal_kws = ("portal", "escalera", "esc", "planta", "edicion", "fecha")
+    strict_portal_kws = ("portal", "escalera", "esc", "planta", "puerta", "edicion", "fecha")
     seed_boxes = [b for b in cluster_boxes if _contains_any_keyword(b.text, strict_portal_kws)]
     if not seed_boxes:
         return cluster_boxes
@@ -552,6 +569,13 @@ def detect_and_crop_zones(
         # Descartar texto legal vertical del margen
         if tb.height > tb.width * 2.0:
             continue
+        # Descartar notas legales y pies muy anchos en la parte inferior del plano
+        if tb.y1 > 0.85 * h and (
+            tb.width > 0.50 * w or _contains_any_keyword(tb.text, LEGAL_DISCLAIMER_PHRASES)
+        ):
+            continue
+        if _contains_any_keyword(tb.text, LEGAL_DISCLAIMER_PHRASES):
+            continue
         boxes.append(tb)
 
     clusters = cluster_text_boxes(boxes, w, h)
@@ -599,7 +623,7 @@ def detect_and_crop_zones(
             idx
             for idx in portal_cluster_indices
             if any(
-                _contains_any_keyword(b.text, ("portal", "escalera", "esc", "planta", "edicion", "fecha"))
+                _contains_any_keyword(b.text, ("portal", "escalera", "esc", "planta", "puerta", "edicion", "fecha"))
                 for b in clusters[idx]
             )
         ]
@@ -957,12 +981,12 @@ def _parse_ocr_text_fallback(ocr_text: str, header_texts: list[str]) -> dict[str
     joined = "\n".join(lines)
     norm_joined = _normalize_text(joined)
 
-    # Portal / escalera / planta / vivienda
+    # Portal / escalera / planta / puerta / vivienda
     m_compact = re.search(
-        r"portal\s*([0-9a-z]+)\s*[-–]\s*([0-9]+[ªº°]?|bajo|atico)\s*[-–]\s*([a-z0-9]+)",
+        r"portal\s*([0-9a-z]+)\s*[-–]\s*(?:planta\s*)?([0-9]+[ªº°]?|baja|bajo|atico|primera|segunda|tercera|cuarta|quinta|sexta)\s*[-–]\s*(?:puerta\s*|letra\s*|vivienda\s*)?([a-z0-9]{1,4})\b",
         norm_joined,
     )
-    if m_compact:
+    if m_compact and m_compact.group(3) not in INVALID_VIVIENDA_TOKENS:
         result["portal"] = m_compact.group(1).upper()
         result["planta"] = m_compact.group(2).upper()
         result["vivienda"] = m_compact.group(3).upper()
@@ -976,15 +1000,32 @@ def _parse_ocr_text_fallback(ocr_text: str, header_texts: list[str]) -> dict[str
             result["escalera"] = m_esc.group(1).upper()
 
         m_planta = re.search(
-            r"\bplanta\s*[:\-]?\s*(baja|primera|segunda|tercera|cuarta|quinta|sexta|atico|[0-9]+[ªº°]?)",
+            r"\bplanta\s*[:\-]?\s*(baja|bajo|primera|segunda|tercera|cuarta|quinta|sexta|atico|[0-9]+[ªº°]?)",
             norm_joined,
         )
         if m_planta:
             result["planta"] = m_planta.group(1).upper()
 
-        m_viv = re.search(r"\bvivienda\s*[:\-]?\s*([a-z0-9]{1,4})\b", norm_joined)
-        if m_viv:
-            result["vivienda"] = m_viv.group(1).upper()
+        # Priorizar 'puerta' y 'letra' antes que 'vivienda', descartando conectores como 'y' o 'de'
+        for is_vivienda_pat, pattern in (
+            (False, r"\b(?:puerta|pta\.?|letra)\s*[:\-]?\s*([a-z0-9]{1,4})\b"),
+            (True, r"\bvivienda\s*[:\-]?\s*([a-z0-9]{1,4})\b"),
+        ):
+            found_viv = None
+            for m_cand in re.finditer(pattern, norm_joined):
+                tok = m_cand.group(1).strip().lower()
+                if tok in INVALID_VIVIENDA_TOKENS:
+                    continue
+                # En "vivienda a estrenar" (seguido de palabra >= 3 letras en minúscula en frase), no tomar 'a'
+                if is_vivienda_pat and tok == "a":
+                    after = norm_joined[m_cand.end() : m_cand.end() + 14].lstrip()
+                    if re.match(r"^[a-z]{3,}", after) and not re.match(r"^(?:sup|superficie|total|planta|portal|esc)\b", after):
+                        continue
+                found_viv = tok.upper()
+                break
+            if found_viv:
+                result["vivienda"] = found_viv
+                break
 
     # Fecha / edición
     m_ed = re.search(r"(?:n[º°.]?\s*edici[oó]n|edici[oó]n)\s*[:\-]?\s*([^\n|]+)", joined, flags=re.IGNORECASE)
@@ -1021,11 +1062,16 @@ def _parse_ocr_text_fallback(ocr_text: str, header_texts: list[str]) -> dict[str
             if note not in notas:
                 notas.append(note)
             continue
+        if ("terraza" in norm_lbl or "jardin" in norm_lbl or "patio" in norm_lbl) and "construid" in norm_lbl:
+            note = f"{label}: {val} m²"
+            if note not in notas:
+                notas.append(note)
+            continue
         if "total" in norm_lbl and "construid" in norm_lbl:
             result["superficie_construida_m2"] = val
             continue
         if "superficie construida" in norm_lbl or "sup. construida" in norm_lbl:
-            if "cerrada" in norm_lbl:
+            if "cerrada" in norm_lbl or "con comunes" in norm_lbl:
                 note = f"{label}: {val} m²"
                 if note not in notas:
                     notas.append(note)
@@ -1034,7 +1080,12 @@ def _parse_ocr_text_fallback(ocr_text: str, header_texts: list[str]) -> dict[str
             else:
                 result["superficie_construida_m2"] = val
             continue
-        if ("total" in norm_lbl and "util" in norm_lbl) or "superficie util de vivienda" in norm_lbl:
+        if (
+            ("total" in norm_lbl and "util" in norm_lbl)
+            or "superficie util de vivienda" in norm_lbl
+            or "superficie util interior" in norm_lbl
+            or "sup. util interior" in norm_lbl
+        ):
             result["superficie_util_m2"] = val
             continue
         if "espacios exteriores" in norm_lbl or "superficie util de espacios" in norm_lbl:
