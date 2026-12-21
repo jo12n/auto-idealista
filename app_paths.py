@@ -1,0 +1,186 @@
+"""
+Gestión centralizada de rutas, configuración (`config.json` y `.env`) y plantilla Excel,
+compatible tanto con ejecución desde código fuente como con el instalador portable Windows.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+from dotenv import dotenv_values
+from openpyxl import load_workbook
+
+
+def is_frozen() -> bool:
+    """Devuelve True cuando se ejecuta desde un ejecutable compilado (PyInstaller)."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def get_app_dir() -> Path:
+    """
+    Devuelve la carpeta raíz de la aplicación:
+      - Si corre compilada (`AutoIdealista.exe`): carpeta donde reside el `.exe`.
+      - Si corre desde `.py` (incluyendo Python portable): carpeta donde reside este archivo.
+    """
+    if is_frozen():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+BASE_DIR = get_app_dir()
+ENV_FILE = BASE_DIR / ".env"
+CONFIG_FILE = BASE_DIR / "config.json"
+MODELS_DIR = BASE_DIR / "models"
+LLAMA_BIN_DIR = BASE_DIR / "llama_cpp_bin"
+INPUT_DIR = BASE_DIR / "html_entrada"
+LOGS_DIR = BASE_DIR / "logs"
+
+DEFAULT_EXCEL_FILENAME = "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
+DEFAULT_ESTUDIO_EXCEL = BASE_DIR / DEFAULT_EXCEL_FILENAME
+TEMPLATE_EXCEL_PATH = BASE_DIR / "plantilla" / DEFAULT_EXCEL_FILENAME
+
+REQUIRED_ESTUDIO_SHEETS = ("PROMOCIONES", "APT INFO", "HISTORIAL PRECIOS")
+
+
+def load_app_config(config_file: Path = CONFIG_FILE) -> dict[str, Any]:
+    if not config_file.is_file():
+        return {}
+    try:
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_app_config(updates: dict[str, Any], config_file: Path = CONFIG_FILE) -> dict[str, Any]:
+    cfg = load_app_config(config_file)
+    cfg.update(updates)
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return cfg
+
+
+def validate_estudio_excel(path: Path) -> tuple[bool, str]:
+    """Comprueba que `path` es un `.xlsx` válido con las hojas PROMOCIONES, APT INFO e HISTORIAL PRECIOS."""
+    if not path.is_file():
+        return False, f"No existe el archivo: {path}"
+    if path.suffix.lower() != ".xlsx":
+        return False, "El archivo seleccionado debe tener extensión .xlsx."
+    try:
+        wb = load_workbook(path, data_only=True, read_only=True)
+        sheets = set(wb.sheetnames)
+        wb.close()
+    except Exception as exc:
+        return False, f"No se pudo abrir el Excel: {exc}"
+
+    missing = [s for s in REQUIRED_ESTUDIO_SHEETS if s not in sheets]
+    if missing:
+        return (
+            False,
+            f"Al Excel le faltan las hojas requeridas: {', '.join(missing)}.",
+        )
+    return True, ""
+
+
+def get_template_excel_source() -> Optional[Path]:
+    """Devuelve la mejor fuente disponible para crear una copia limpia del Excel base."""
+    for candidate in (TEMPLATE_EXCEL_PATH, DEFAULT_ESTUDIO_EXCEL):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def create_default_excel_copy(
+    dest_path: Optional[Path] = None,
+    config_file: Path = CONFIG_FILE,
+) -> Path:
+    """
+    Crea una copia del Excel de estudio de mercado en `dest_path` (por defecto
+    `<BASE_DIR>/PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx`) desde la plantilla
+    incluida en el instalador y guarda esa ruta en `config.json`.
+    """
+    target = dest_path or DEFAULT_ESTUDIO_EXCEL
+    src = get_template_excel_source()
+    if src is None:
+        raise FileNotFoundError(
+            f"No se encontró la plantilla del Excel base ({TEMPLATE_EXCEL_PATH}) para crear una copia."
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if src.resolve() != target.resolve():
+        shutil.copy2(src, target)
+
+    set_configured_excel_path(target, config_file=config_file)
+    return target
+
+
+def get_configured_excel_path(config_file: Path = CONFIG_FILE) -> Path:
+    """
+    Devuelve la ruta configurada del Excel de estudio de mercado:
+      1. `excel_path` guardado en `config.json` (si se configuró).
+      2. `BASE_DIR / PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx` por defecto.
+    """
+    cfg = load_app_config(config_file)
+    raw = str(cfg.get("excel_path") or "").strip()
+    if raw:
+        return Path(raw)
+    return DEFAULT_ESTUDIO_EXCEL
+
+
+def set_configured_excel_path(excel_path: Path, config_file: Path = CONFIG_FILE) -> Path:
+    resolved = excel_path.resolve()
+    save_app_config({"excel_path": str(resolved)}, config_file=config_file)
+    return resolved
+
+
+def read_gemini_api_key(env_file: Path = ENV_FILE) -> str:
+    """Lee `GEMINI_API_KEY` desde `.env` o desde las variables de entorno."""
+    if env_file.is_file():
+        val = (dotenv_values(env_file).get("GEMINI_API_KEY") or "").strip()
+        if val:
+            return val
+    return (os.getenv("GEMINI_API_KEY") or "").strip()
+
+
+def save_gemini_api_key(api_key: str, env_file: Path = ENV_FILE) -> None:
+    """Guarda o actualiza `GEMINI_API_KEY` en `.env` conservando el resto de variables."""
+    cleaned = api_key.strip()
+    lines: list[str] = []
+    if env_file.is_file():
+        lines = env_file.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    updated = False
+    out_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("GEMINI_API_KEY="):
+            out_lines.append(f"GEMINI_API_KEY={cleaned}")
+            updated = True
+        else:
+            out_lines.append(line)
+
+    if not updated:
+        if out_lines and out_lines[-1].strip():
+            out_lines.append("")
+        out_lines.append(f"GEMINI_API_KEY={cleaned}")
+
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    env_file.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    os.environ["GEMINI_API_KEY"] = cleaned
+
+
+def mask_api_key(api_key: str) -> str:
+    s = api_key.strip()
+    if not s:
+        return "(sin configurar)"
+    if len(s) <= 10:
+        return "*" * len(s)
+    return f"{s[:6]}...{s[-4:]}"

@@ -1,0 +1,30 @@
+# Credenciales, secretos y configuración local del PC
+.env
+.env.*
+!.env.example
+config.json
+
+# Entorno virtual y cachés de Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Modelos, binarios pesados y compilaciones
+models/
+llama_cpp_bin/
+build/
+dist/
+installer/output/
+
+# Datos locales, Excel de trabajo, HTMLs descargados y sesiones de navegador
+html_entrada/
+prueba/
+browser_profile/
+logs/
+*.xlsx
+*.xls
+*.html
+*.htm
+ejecutar_monitor.bat
