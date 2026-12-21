@@ -661,6 +661,7 @@ def export_viviendas_to_estudio_mercado(
 
             hab_val = _as_int(_clean_val(data.get("HAB")))
             garajes_val = _as_int(_clean_val(data.get("GARAJES")))
+            sup_const_comunes_val = _as_float(_clean_val(data.get("SUP_CONST_COMUNES")))
             sup_const_val = _as_float(_clean_val(data.get("SUP_CONST")))
             sup_util_val = _as_float(_clean_val(data.get("SUP_ÚTIL_VIV")))
             sup_terr_val = _as_float(_clean_val(data.get("SUP_ÚTIL_TERR_JARD")))
@@ -684,6 +685,7 @@ def export_viviendas_to_estudio_mercado(
                         "letra": letra_val,
                         "hab": hab_val,
                         "garajes": garajes_val,
+                        "sup_const_comunes": sup_const_comunes_val,
                         "sup_const": sup_const_val,
                         "sup_util": sup_util_val,
                         "sup_terr": sup_terr_val,
@@ -775,10 +777,18 @@ def export_viviendas_to_estudio_mercado(
                 r,
             )
 
-            f_l = "APARTAMENTOS_INFO[[#This Row],[SUP_ÚTIL_VIV]]*1.35"
-            sup_const_comunes_cached = (
-                round(item["sup_util"] * 1.35, 4) if item["sup_util"] is not None else None
-            )
+            # SUP_CONST_COMUNES: si aparece el dato concreto en el JSON, escribirlo directamente;
+            # en caso contrario, usar la fórmula SUP_ÚTIL_VIV * 1,38.
+            if item["sup_const_comunes"] is not None:
+                cell_l = _build_value_cell(
+                    "L", r, item["sup_const_comunes"], apt_styles, ss_alloc, has_ss
+                )
+            else:
+                f_l = "APARTAMENTOS_INFO[[#This Row],[SUP_ÚTIL_VIV]]*1.38"
+                sup_const_comunes_cached = (
+                    round(item["sup_util"] * 1.38, 4) if item["sup_util"] is not None else None
+                )
+                cell_l = _build_formula_cell("L", r, f_l, apt_styles, cached_value=sup_const_comunes_cached)
 
             cells = [
                 _build_value_cell("B", r, item["cod_promo"], apt_styles, ss_alloc, has_ss),
@@ -791,7 +801,7 @@ def export_viviendas_to_estudio_mercado(
                 _build_value_cell("I", r, item["hab"], apt_styles, ss_alloc, has_ss),
                 _build_value_cell("J", r, item["garajes"], apt_styles, ss_alloc, has_ss),
                 _build_formula_cell("K", r, f_k, apt_styles, cached_value=item["cod_vivienda"]),
-                _build_formula_cell("L", r, f_l, apt_styles, cached_value=sup_const_comunes_cached),
+                cell_l,
                 _build_value_cell("M", r, item["sup_const"], apt_styles, ss_alloc, has_ss),
                 _build_value_cell("N", r, item["sup_util"], apt_styles, ss_alloc, has_ss),
                 _build_value_cell("O", r, item["sup_terr"], apt_styles, ss_alloc, has_ss),

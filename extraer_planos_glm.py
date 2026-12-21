@@ -1071,7 +1071,7 @@ def _parse_ocr_text_fallback(ocr_text: str, header_texts: list[str]) -> dict[str
             result["superficie_construida_m2"] = val
             continue
         if "superficie construida" in norm_lbl or "sup. construida" in norm_lbl:
-            if "cerrada" in norm_lbl or "con comunes" in norm_lbl:
+            if any(k in norm_lbl for k in ("cerrada", "con comunes", "zonas comunes", "elementos comunes", "p.p.", "ppzc")):
                 note = f"{label}: {val} m²"
                 if note not in notas:
                     notas.append(note)

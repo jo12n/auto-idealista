@@ -101,6 +101,7 @@ OUTPUT_KEYS = (
     "LETRA",
     "HAB",
     "GARAJES",
+    "SUP_CONST_COMUNES",
     "SUP_CONST",
     "SUP_ÚTIL_VIV",
     "SUP_ÚTIL_TERR_JARD",
@@ -146,6 +147,16 @@ VIVIENDA_RESPONSE_SCHEMA = types.Schema(
                 "o garaje incluido sin especificar cuántas, pon 1. Usa null si no se menciona."
             ),
         ),
+        "SUP_CONST_COMUNES": types.Schema(
+            type=types.Type.NUMBER,
+            nullable=True,
+            description=(
+                "Superficie construida de la vivienda incluyendo parte proporcional de zonas/elementos "
+                "comunes en m², SOLO si aparece explícitamente ese dato concreto en el plano o anuncio "
+                "(ej. 'Superficie construida con comunes', 'con p.p. elementos comunes', 'con zonas comunes'). "
+                "Si no aparece explícitamente, devuelve null (NO lo calcules)."
+            ),
+        ),
         "SUP_CONST": types.Schema(
             type=types.Type.NUMBER,
             nullable=True,
@@ -188,12 +199,13 @@ Recibirás dos fuentes para una vivienda concreta:
 2. Un archivo `.txt` con la cabecera y descripción del anuncio de Idealista.
 
 Debes devolver los datos estrictamente conforme al `response_schema` siguiendo estas reglas:
-- PRIORIDAD: Si el `.txt` describe una tipología o promoción con varias viviendas y el `.json` corresponde a un plano concreto, da prioridad a los datos del `.json` del plano para `PORTAL`, `ALTURA`, `LETRA`, `SUP_CONST`, `SUP_ÚTIL_VIV`, `SUP_ÚTIL_TERR_JARD` y número de dormitorios si se deducen claramente de `estancias`, usando el `.txt` para completar los campos que falten (como `GARAJES`, `HAB` o `DUPLEX`).
+- PRIORIDAD: Si el `.txt` describe una tipología o promoción con varias viviendas y el `.json` corresponde a un plano concreto, da prioridad a los datos del `.json` del plano para `PORTAL`, `ALTURA`, `LETRA`, `SUP_CONST_COMUNES`, `SUP_CONST`, `SUP_ÚTIL_VIV`, `SUP_ÚTIL_TERR_JARD` y número de dormitorios si se deducen claramente de `estancias`, usando el `.txt` para completar los campos que falten (como `GARAJES`, `HAB` o `DUPLEX`).
 - `PORTAL`: Número o código de portal. Si tiene ceros a la izquierda elimínalos (ej. "07" -> "7"). Puede contener letras (ej. "2B", "A"). Si no aparece, devuelve null.
 - `ALTURA`: Devuelve solo el número de planta (ej. "1", "2", "3"; convierte "PRIMERA" -> "1", "2ª planta" -> "2", etc.), SALVO si es planta baja ("BAJO") o ático. Si es ático y aparece la planta, escribe exactamente "ÁTICO (N)" con espacio antes del paréntesis (ej. "ÁTICO (4)"); si no aparece el número, escribe "ÁTICO". Si no aparece, devuelve null.
 - `LETRA`: Letra o identificador de la vivienda (ej. "A", "E"). Si no aparece, devuelve null.
 - `HAB`: Número entero de habitaciones/dormitorios. Si no aparece, devuelve null.
 - `GARAJES`: Número entero de plazas de garaje incluidas. Si solo indica que tiene "garaje incluido" o "plaza de garaje" sin especificar cantidad, devuelve 1. Si no aparece información sobre garaje, devuelve null.
+- `SUP_CONST_COMUNES`: Superficie construida con parte proporcional de zonas/elementos comunes en m² (número decimal), ÚNICAMENTE cuando figure de forma explícita ese dato concreto (ej. "Superficie construida con comunes: 121.33 m²", "con p.p. zonas comunes"). Si no figura explícitamente, devuelve null (nunca lo estimes ni lo multipliques).
 - `SUP_CONST`: Superficie construida en m² (número decimal). Si no aparece, devuelve null.
 - `SUP_ÚTIL_VIV`: Superficie útil de la vivienda en m² (número decimal). Si no aparece, devuelve null.
 - `SUP_ÚTIL_TERR_JARD`: Suma de la superficie útil de todas las terrazas y jardines en m² (número decimal). Por ejemplo, si hay "Terraza delantera: 7.98" y "Terraza trasera: 27.39", devuelve 35.37. Usa siempre superficie útil real (no la computada al 50%). Si no aparece ninguna terraza ni jardín, devuelve null.
@@ -311,6 +323,7 @@ def normalize_output_record(raw: dict[str, Any]) -> dict[str, Any]:
         "LETRA": letra_norm,
         "HAB": _normalize_int_or_none(raw.get("HAB")),
         "GARAJES": _normalize_int_or_none(raw.get("GARAJES")),
+        "SUP_CONST_COMUNES": _normalize_float_or_none(raw.get("SUP_CONST_COMUNES")),
         "SUP_CONST": _normalize_float_or_none(raw.get("SUP_CONST")),
         "SUP_ÚTIL_VIV": _normalize_float_or_none(raw.get("SUP_ÚTIL_VIV")),
         "SUP_ÚTIL_TERR_JARD": _normalize_float_or_none(raw.get("SUP_ÚTIL_TERR_JARD")),
