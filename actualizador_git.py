@@ -17,6 +17,7 @@ import io
 import os
 import shutil
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,35 +91,124 @@ def _is_updatable_relpath(rel_posix: str) -> bool:
     return False
 
 
-def check_for_updates(
-    config_file: Path = CONFIG_FILE,
-    env_file: Path = ENV_FILE,
+def _fetch_latest_commit_from_atom(
+    repo: str,
+    branch: str,
     timeout: int = 15,
-) -> UpdateCheckResult:
-    """Consulta el último commit de GitHub y lo compara con el SHA instalado en `config.json`."""
-    repo, branch = get_github_repo_config(config_file)
-    url = f"https://api.github.com/repos/{repo}/commits/{branch}"
-    resp = requests.get(url, headers=_github_headers(env_file), timeout=timeout)
+) -> Optional[tuple[str, str, str]]:
+    """
+    Lee el feed Atom público de commits (`https://github.com/<repo>/commits/<branch>.atom`),
+    que NO sufre el límite/429 de la API REST anónima de GitHub.
+    Devuelve `(sha, message, date_str)` o `None` si el repo no es accesible públicamente.
+    """
+    atom_url = f"https://github.com/{repo}/commits/{branch}.atom"
+    resp = requests.get(
+        atom_url,
+        headers={"User-Agent": "Auto-Idealista-Updater/1.0", "Accept": "application/atom+xml"},
+        timeout=timeout,
+    )
+    if not resp.ok:
+        return None
+    try:
+        root = ET.fromstring(resp.content)
+    except ET.ParseError:
+        return None
 
-    if resp.status_code == 404:
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    entry = root.find("a:entry", ns)
+    if entry is None:
+        return None
+
+    raw_id = (entry.findtext("a:id", "", ns) or "").strip()
+    sha = raw_id.rsplit("/", 1)[-1].strip()
+    if len(sha) < 7:
+        return None
+
+    msg = (entry.findtext("a:title", "", ns) or "").strip()
+    updated = (entry.findtext("a:updated", "", ns) or "").strip()
+    date_str = updated.replace("T", " ").replace("Z", " UTC")
+    return sha, msg, date_str
+
+
+def _fetch_latest_commit_from_api(
+    repo: str,
+    branch: str,
+    env_file: Path,
+    timeout: int = 15,
+) -> tuple[str, str, str]:
+    """
+    Consulta la API REST de GitHub probando primero `/branches/<branch>` (menos sujeto
+    a throttling que `/commits/<branch>`) y usando `/commits/<branch>` como respaldo.
+    """
+    headers = _github_headers(env_file)
+    endpoints = (
+        f"https://api.github.com/repos/{repo}/branches/{branch}",
+        f"https://api.github.com/repos/{repo}/commits/{branch}",
+    )
+    last_resp: Optional[requests.Response] = None
+
+    for url in endpoints:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        last_resp = resp
+        if resp.ok:
+            payload = resp.json()
+            # `/branches/<branch>` envuelve el commit dentro de `payload["commit"]`
+            commit_obj = payload.get("commit") if "commit" in payload and isinstance(payload.get("commit"), dict) and "sha" in payload["commit"] else payload
+            remote_sha = str(commit_obj.get("sha") or "").strip()
+            commit_info = commit_obj.get("commit") or {}
+            remote_msg = str(commit_info.get("message") or "").splitlines()[0].strip()
+            committer = commit_info.get("committer") or commit_info.get("author") or {}
+            remote_date = str(committer.get("date") or "").replace("T", " ").replace("Z", " UTC")
+            if remote_sha:
+                return remote_sha, remote_msg, remote_date
+        if resp.status_code in {401, 403, 404}:
+            break
+
+    assert last_resp is not None
+    if last_resp.status_code == 404:
         raise RuntimeError(
             f"No se encontró el repositorio '{repo}' (rama '{branch}') en GitHub.\n"
             "Si el repositorio es privado, añade GITHUB_TOKEN=... en .env; "
             "si es público, comprueba que esté subido en GitHub."
         )
-    if resp.status_code in {401, 403}:
+    if last_resp.status_code in {401, 403, 429}:
         raise RuntimeError(
-            f"Acceso denegado o límite de API de GitHub ({resp.status_code}) para '{repo}'.\n"
-            "Si el repositorio es privado, configura GITHUB_TOKEN=... en .env."
+            f"GitHub ha limitado temporalmente la consulta ({last_resp.status_code}) para '{repo}'.\n"
+            "Espera un minuto y vuelve a intentarlo (o configura GITHUB_TOKEN=... en .env si el repositorio es privado)."
         )
-    resp.raise_for_status()
+    last_resp.raise_for_status()
+    raise RuntimeError(f"Respuesta inesperada de GitHub al consultar '{repo}' ({branch}).")
 
-    payload = resp.json()
-    remote_sha = str(payload.get("sha") or "").strip()
-    commit_info = payload.get("commit") or {}
-    remote_msg = str(commit_info.get("message") or "").splitlines()[0].strip()
-    committer = commit_info.get("committer") or commit_info.get("author") or {}
-    remote_date = str(committer.get("date") or "").replace("T", " ").replace("Z", " UTC")
+
+def check_for_updates(
+    config_file: Path = CONFIG_FILE,
+    env_file: Path = ENV_FILE,
+    timeout: int = 15,
+) -> UpdateCheckResult:
+    """
+    Consulta el último commit de GitHub y lo compara con el SHA instalado en `config.json`.
+    En repositorios públicos sin `GITHUB_TOKEN`, prioriza el feed Atom público para evitar
+    el error 429 (Too Many Requests) de la API REST anónima de GitHub.
+    """
+    repo, branch = get_github_repo_config(config_file)
+    has_token = bool(_read_github_token(env_file))
+
+    remote_sha = ""
+    remote_msg = ""
+    remote_date = ""
+
+    if not has_token:
+        try:
+            atom_res = _fetch_latest_commit_from_atom(repo, branch, timeout=timeout)
+        except requests.RequestException:
+            atom_res = None
+        if atom_res is not None:
+            remote_sha, remote_msg, remote_date = atom_res
+
+    if not remote_sha:
+        remote_sha, remote_msg, remote_date = _fetch_latest_commit_from_api(
+            repo, branch, env_file=env_file, timeout=timeout
+        )
 
     cfg = load_app_config(config_file)
     local_sha = str(cfg.get("installed_commit_sha") or "").strip()
@@ -149,9 +239,23 @@ def apply_github_update(
 
     Devuelve `(archivos_actualizados, requirements_changed)`.
     """
-    url = f"https://api.github.com/repos/{check_res.repo}/zipball/{check_res.branch}"
-    resp = requests.get(url, headers=_github_headers(env_file), timeout=timeout)
-    resp.raise_for_status()
+    has_token = bool(_read_github_token(env_file))
+    if has_token:
+        url = f"https://api.github.com/repos/{check_res.repo}/zipball/{check_res.branch}"
+        resp = requests.get(url, headers=_github_headers(env_file), timeout=timeout)
+        resp.raise_for_status()
+    else:
+        # Descarga directa desde codeload.github.com (sin límite de API REST)
+        archive_url = f"https://github.com/{check_res.repo}/archive/refs/heads/{check_res.branch}.zip"
+        resp = requests.get(
+            archive_url,
+            headers={"User-Agent": "Auto-Idealista-Updater/1.0"},
+            timeout=timeout,
+        )
+        if not resp.ok:
+            api_url = f"https://api.github.com/repos/{check_res.repo}/zipball/{check_res.branch}"
+            resp = requests.get(api_url, headers=_github_headers(env_file), timeout=timeout)
+        resp.raise_for_status()
 
     old_req_text = ""
     req_path = app_dir / "requirements.txt"

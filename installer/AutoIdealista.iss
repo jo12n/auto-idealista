@@ -9,7 +9,7 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.4.1"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
 #define MyPromosFolderName "promociones auto-idealista"
