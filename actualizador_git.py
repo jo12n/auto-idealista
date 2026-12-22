@@ -36,6 +36,8 @@ ALLOWED_EXACT_PATHS = {
     "requirements.txt",
     ".env.example",
     "AGENTS.md",
+    "GUIA_USUARIO.md",
+    "Guia_AutoIdealista.pdf",
     "installer/AutoIdealista.iss",
 }
 

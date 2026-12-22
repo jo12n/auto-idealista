@@ -9,7 +9,16 @@ echo   Compilador del instalador offline de Auto-Idealista
 echo ============================================================
 echo.
 
-echo [1/2] Preparando runtime portable de Python 3.12 (firmado por PSF)...
+echo [1/3] Compilando guia de usuario PDF desde GUIA_USUARIO.md...
+".venv\Scripts\python.exe" "compilar_guia_pdf.py"
+if errorlevel 1 (
+    echo [ERROR] Fallo la compilacion de Guia_AutoIdealista.pdf.
+    pause
+    exit /b 1
+)
+
+echo.
+echo [2/3] Preparando runtime portable de Python 3.12 (firmado por PSF)...
 ".venv\Scripts\python.exe" "build_portable_runtime.py"
 if errorlevel 1 (
     echo [ERROR] Fallo la preparacion del runtime portable de Python.
@@ -30,7 +39,7 @@ if "%ISCC%"=="" (
 )
 
 echo.
-echo [2/2] Generando instalador offline Setup_AutoIdealista.exe con Inno Setup...
+echo [3/3] Generando instalador offline Setup_AutoIdealista.exe con Inno Setup...
 "%ISCC%" "installer\AutoIdealista.iss"
 if errorlevel 1 (
     echo [ERROR] Fallo la generacion del instalador con Inno Setup.

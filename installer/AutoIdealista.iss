@@ -9,10 +9,11 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
 #define MyPromosFolderName "promociones auto-idealista"
+#define MyGuidePdf "Guia_AutoIdealista.pdf"
 
 [Setup]
 AppId={{8D6B4F1C-2A7E-4B9E-9A3C-5E4B2F91D701}
@@ -45,6 +46,9 @@ Name: "{app}\logs"
 Name: "{app}\plantilla"
 
 [Files]
+; Guía de instalación y uso en PDF (primera entrada para extracción instantánea al abrir el instalador)
+Source: "..\{#MyGuidePdf}"; DestDir: "{app}"; Flags: ignoreversion
+
 ; Scripts de la aplicación Auto-Idealista
 Source: "..\app_paths.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\actualizador_git.py"; DestDir: "{app}"; Flags: ignoreversion
@@ -71,17 +75,50 @@ Source: "..\{#MyExcelFilename}"; DestDir: "{app}\plantilla"; Flags: ignoreversio
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; WorkingDir: "{app}"; Comment: "Selector gráfico y procesador de promociones Idealista"
+Name: "{group}\Guía de uso de {#MyAppName} (PDF)"; Filename: "{app}\{#MyGuidePdf}"; Comment: "Manual paso a paso de instalación y uso de Auto-Idealista"
 Name: "{group}\Desinstalar {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; WorkingDir: "{app}"; Comment: "Selector gráfico y procesador de promociones Idealista"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"" --sync-only"; WorkingDir: "{app}"; StatusMsg: "Creando carpeta '{#MyPromosFolderName}' con todas las zonas y promociones en el Escritorio..."; Flags: runhidden
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; Description: "Ejecutar {#MyAppName} ahora"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyGuidePdf}"; Description: "Abrir la Guía de instalación y uso (PDF)"; Flags: shellexec nowait postinstall skipifsilent
 
 [Code]
 var
   ApiKeyPage: TInputQueryWizardPage;
   ExcelPage: TInputFileWizardPage;
+  GuideButton: TNewButton;
+  TempGuidePath: String;
+
+procedure OpenGuideClick(Sender: TObject);
+var
+  ErrorCode: Integer;
+begin
+  if not FileExists(TempGuidePath) then
+  begin
+    try
+      ExtractTemporaryFile('{#MyGuidePdf}');
+    except
+    end;
+  end;
+
+  if FileExists(TempGuidePath) then
+  begin
+    if not ShellExec('open', TempGuidePath, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    begin
+      MsgBox(
+        'No se pudo abrir automáticamente la guía PDF.' + #13#10 +
+        'Puedes abrirla manualmente tras instalar desde el Menú Inicio.',
+        mbError, MB_OK
+      );
+    end;
+  end
+  else
+  begin
+    MsgBox('No se pudo extraer la guía PDF temporal.', mbError, MB_OK);
+  end;
+end;
 
 function JsonEscape(const S: String): String;
 var
@@ -103,6 +140,28 @@ end;
 
 procedure InitializeWizard;
 begin
+  // Extraer la guía PDF al iniciar el asistente para poder abrirla desde la primera pantalla
+  TempGuidePath := ExpandConstant('{tmp}\{#MyGuidePdf}');
+  try
+    ExtractTemporaryFile('{#MyGuidePdf}');
+  except
+  end;
+
+  GuideButton := TNewButton.Create(WizardForm);
+  GuideButton.Parent := WizardForm;
+  GuideButton.Caption := 'Abrir Guía (PDF)';
+  GuideButton.Left := ScaleX(16);
+  GuideButton.Top := WizardForm.CancelButton.Top;
+  GuideButton.Width := ScaleX(132);
+  GuideButton.Height := WizardForm.CancelButton.Height;
+  GuideButton.Anchors := [akLeft, akBottom];
+  GuideButton.OnClick := @OpenGuideClick;
+
+  WizardForm.WelcomeLabel2.Caption :=
+    WizardForm.WelcomeLabel2.Caption + #13#10#13#10 +
+    '¿Es tu primera vez? Pulsa "Abrir Guía (PDF)" abajo a la izquierda en cualquier momento ' +
+    'para ver cómo obtener tu clave API, descargar los HTML de Idealista y usar el programa paso a paso.';
+
   ApiKeyPage := CreateInputQueryPage(
     wpSelectTasks,
     'Configuración de Google Gemini API',

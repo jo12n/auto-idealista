@@ -41,6 +41,7 @@ from app_paths import (
     BASE_DIR,
     DEFAULT_ESTUDIO_EXCEL,
     ENV_FILE,
+    GUIDE_PDF_PATH,
     LOGS_DIR,
     create_default_excel_copy,
     get_configured_excel_path,
@@ -1727,6 +1728,21 @@ class PromocionesSelectorApp:
         header_right = tk.Frame(header, bg=BG_HEADER)
         header_right.pack(side="right")
 
+        tk.Button(
+            header_right,
+            text="📖 Guía (PDF)",
+            font=("Segoe UI", 9, "bold"),
+            bg="#475569",
+            fg="white",
+            activebackground="#64748B",
+            activeforeground="white",
+            relief="flat",
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=self._on_open_guide,
+        ).pack(side="left", padx=(0, 8))
+
         self.update_app_btn = tk.Button(
             header_right,
             text="⬇ Actualizar app",
@@ -2376,6 +2392,19 @@ class PromocionesSelectorApp:
             self.process_btn.configure(state="normal", bg=ACCENT_BLUE)
         else:
             self.process_btn.configure(state="disabled", bg="#9BB8E3")
+
+    def _on_open_guide(self) -> None:
+        if not GUIDE_PDF_PATH.is_file():
+            messagebox.showwarning(
+                "Guía no encontrada",
+                f"No se encontró el archivo de la guía en:\n\n{GUIDE_PDF_PATH}",
+                parent=self.root,
+            )
+            return
+        try:
+            _open_file_in_os(GUIDE_PDF_PATH)
+        except Exception as exc:
+            messagebox.showerror("Error abriendo guía PDF", str(exc), parent=self.root)
 
     def _on_refresh(self) -> None:
         try:
