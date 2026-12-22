@@ -9,7 +9,7 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
 #define MyPromosFolderName "promociones auto-idealista"
@@ -54,6 +54,7 @@ Source: "..\extraer_planos_glm.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\estructurar_vivienda_gemini.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\exportar_estudio_mercado.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Runtime portable de Python 3.12 (firmado por PSF + Tkinter + dependencias limpias)
 Source: "..\build\portable_python\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs

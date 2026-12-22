@@ -73,3 +73,18 @@ En las páginas guardadas de Idealista:
 - **Motor GLM-OCR:** Si Ollama está instalado y tiene `glm-ocr`, se usa automáticamente; si no, se levanta `llama_cpp_bin/llama-server.exe` en CPU (AVX2) con los GGUF locales en `models/`.
 - **Codificación:** Leer archivos HTML con `encoding="utf-8", errors="replace"` y escribir `.txt`/`.json` en UTF-8.
 - **Integridad de datos:** Nunca inventar datos que no figuren explícitamente en el HTML o en los planos.
+
+---
+
+## Flujo obligatorio tras cada cambio (Git + Instalador)
+
+Cada vez que se realice y verifique un cambio en el proyecto, se deben completar **siempre** estos dos pasos:
+
+1. **Actualizar el instalador offline (`installer/output/Setup_AutoIdealista.exe`):**
+   - Incrementar `#define MyAppVersion` en `installer/AutoIdealista.iss` y comprobar que cualquier archivo nuevo necesario esté incluido en `[Files]`.
+   - Si cambió `requirements.txt` o no existe `build/portable_python/`, regenerar primero el runtime portable con `.venv\Scripts\python.exe build_portable_runtime.py`.
+   - Compilar `installer/AutoIdealista.iss` con Inno Setup 6 (`ISCC.exe "installer\AutoIdealista.iss"`, por ejemplo en `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`).
+   - Si `PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx` está abierto en Excel/LibreOffice y bloquea la compilación, avisar al usuario para cerrarlo y reintentar.
+2. **Commit y push en Git (`origin main`):**
+   - Revisar `git status` y añadir los archivos del cambio (respetando `.gitignore`; nunca incluir `.env`, `config.json`, archivos `.xlsx`, `installer/output/` ni temporales/locks).
+   - Hacer `git commit -m "<mensaje descriptivo>"` y `git push origin main` para que las instalaciones en otros equipos reciban la actualización inmediatamente al usar el actualizador integrado (`actualizador_git.py`).
