@@ -31,6 +31,7 @@ import re
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -285,7 +286,14 @@ def _update_table_xml_ranges(
 
 
 def _shift_row_xml_by(row_chunk: str, delta: int) -> str:
-    """Desplaza en `+delta` el número de fila de `<row>` y de todas sus celdas `<c>`."""
+    """
+    Desplaza en `+delta` el número de fila de `<row>`, de todas sus celdas `<c>` y de
+    cualquier referencia explícita a su propia fila dentro de `<f>...</f>`
+    (p. ej. `VLOOKUP(G3,PROMOCIONES[],5,FALSE)` -> `VLOOKUP(G4,...)`).
+    """
+    row_m = re.match(r'^<row\b[^>]*?\br="(\d+)"', row_chunk)
+    old_row_num = int(row_m.group(1)) if row_m else None
+
     shifted = re.sub(
         r'^(<row\b[^>]*?\br=")(\d+)(")',
         lambda m: f"{m.group(1)}{int(m.group(2)) + delta}{m.group(3)}",
@@ -297,6 +305,24 @@ def _shift_row_xml_by(row_chunk: str, delta: int) -> str:
         lambda m: f"{m.group(1)}{m.group(2)}{int(m.group(3)) + delta}{m.group(4)}",
         shifted,
     )
+    if old_row_num is not None and delta != 0:
+        new_row_num = old_row_num + delta
+
+        def _shift_formula_tag(fm: re.Match[str]) -> str:
+            f_open, f_body, f_close = fm.group(1), fm.group(2), fm.group(3)
+            new_body = re.sub(
+                rf"(?<![A-Za-z0-9_])([A-Z]+){old_row_num}(?![A-Za-z0-9_])",
+                rf"\g<1>{new_row_num}",
+                f_body,
+            )
+            return f"{f_open}{new_body}{f_close}"
+
+        shifted = re.sub(
+            r"(<f\b[^>]*>)(.*?)(</f>)",
+            _shift_formula_tag,
+            shifted,
+            flags=re.DOTALL,
+        )
     return shifted
 
 
@@ -415,63 +441,274 @@ def _adapt_formula_row(formula: str, template_row: int, target_row: int) -> str:
     )
 
 
-def _collect_existing_apt_codes(
+def _canon_promo_code(raw: Any) -> str:
+    """Normaliza `CÓDIGO PROMOCIÓN` (ej. '2.16' -> '02.16', quita espacios y acentos)."""
+    s = re.sub(r"\s+", "", _norm_key(str(raw or "")))
+    m = re.fullmatch(r"(\d+)\.(\d+)", s)
+    if m:
+        return f"{int(m.group(1)):02d}.{int(m.group(2)):02d}"
+    return s
+
+
+def _canon_portal(raw: Any) -> str:
+    """Normaliza `PORTAL` (ej. '07' -> '7', '1 & 2' -> '1Y2', sin espacios ni acentos)."""
+    s = re.sub(r"\s+", "", _norm_key(str(raw or "")))
+    if not s or s in {"NONE", "NULL"}:
+        return ""
+    s = re.sub(r"^0+(\d)", r"\1", s)
+    return s.replace("&", "Y")
+
+
+def _canon_altura(raw: Any) -> str:
+    """
+    Normaliza `ALTURA` para comparar viviendas aunque difieran en espacios, acentos u
+    ordinales (ej. 'ÁTICO (4)', 'ÁTICO(4)', '4 (ÁTICO)' -> 'ATICO(4)'; 'BAJO ', 'BJ' -> 'BAJO';
+    '1º', '01', '1' -> '1').
+    """
+    raw_str = str(raw or "").strip()
+    if not raw_str:
+        return ""
+    # Quitar símbolos ordinales antes de NFKD (NFKD convierte 'º'/'ª' en 'o'/'a')
+    m_ord = re.fullmatch(r"0*(\d+)\s*[ºª°]", raw_str)
+    if m_ord:
+        return str(int(m_ord.group(1)))
+    s = re.sub(r"\s+", " ", _norm_key(raw_str)).strip()
+    if not s or s in {"NONE", "NULL"}:
+        return ""
+    if s in {"BAJO", "BAJA", "PB", "BJ"}:
+        return "BAJO"
+    if "ATICO" in s:
+        if re.fullmatch(r"ATICO[A-Z]", s):
+            return s
+        m = re.search(r"\d+", s)
+        return f"ATICO({int(m.group(0))})" if m else "ATICO"
+    m = re.fullmatch(r"0*(\d+)", s)
+    if m:
+        return str(int(m.group(1)))
+    return s.replace(" ", "")
+
+
+def _canon_letra(raw: Any) -> str:
+    """Normaliza `LETRA` (sin espacios, mayúsculas, sin acentos)."""
+    s = re.sub(r"\s+", "", _norm_key(str(raw or "")))
+    if not s or s in {"NONE", "NULL"}:
+        return ""
+    return s
+
+
+def _canon_apt(raw: Any) -> str:
+    """Normaliza `APT` (ej. '1-ÁTICO (4)A' y '1-ÁTICO(4)A' -> '1-ATICO(4)A')."""
+    text = str(raw or "").strip()
+    if not text or text == "-":
+        return ""
+    text = re.sub(r"(\d+)\s*[ºª°]", r"\1", text)
+    if "-" in text:
+        p_part, rest = text.split("-", 1)
+        p_norm = _canon_portal(p_part)
+        rest_norm = re.sub(r"\s+", "", _norm_key(rest))
+        rest_norm = re.sub(r"ATICO\(?(\d+)\)?", r"ATICO(\1)", rest_norm)
+        return f"{p_norm}-{rest_norm}"
+    return re.sub(r"\s+", "", _norm_key(text))
+
+
+def _canon_cod_vivienda(raw: Any) -> str:
+    """Normaliza `CÓDIGO VIVIENDA` (`<CÓDIGO PROMOCIÓN>.<APT>`)."""
+    text = str(raw or "").strip()
+    if not text or text in {".-", "."}:
+        return ""
+    # El código de promoción suele tener formato NN.NN.<APT>
+    m = re.match(r"^(\d+\.\d+)\.(.*)$", text)
+    if m:
+        promo_part = _canon_promo_code(m.group(1))
+        apt_part = _canon_apt(m.group(2))
+        return f"{promo_part}.{apt_part}" if apt_part else ""
+    if "." in text:
+        promo_part, apt_part = text.split(".", 1)
+        c_apt = _canon_apt(apt_part)
+        return f"{_canon_promo_code(promo_part)}.{c_apt}" if c_apt else ""
+    return re.sub(r"\s+", "", _norm_key(text))
+
+
+@dataclass
+class ExistingAptRecord:
+    row_num: int
+    cod_promo: str
+    promocion: str
+    apt_code: str
+    cod_vivienda: str
+    portal: str
+    altura: str
+    letra: str
+
+
+def _register_apt_in_index(
+    index: dict[tuple[Any, ...], ExistingAptRecord],
+    rec: ExistingAptRecord,
+) -> None:
+    c_promo = _canon_promo_code(rec.cod_promo)
+    c_promo_name = _norm_key(rec.promocion)
+    c_portal = _canon_portal(rec.portal)
+    c_altura = _canon_altura(rec.altura)
+    c_letra = _canon_letra(rec.letra)
+    c_apt = _canon_apt(rec.apt_code or build_apt_code(rec.portal, rec.altura, rec.letra))
+    c_viv = _canon_cod_vivienda(
+        rec.cod_vivienda or (f"{rec.cod_promo}.{rec.apt_code}" if rec.cod_promo and rec.apt_code else "")
+    )
+
+    has_unit_parts = bool(c_portal or c_altura or c_letra)
+    if c_promo and has_unit_parts:
+        index.setdefault(("CODE_TUPLE", c_promo, c_portal, c_altura, c_letra), rec)
+    if c_promo_name and not c_promo_name.startswith("#") and has_unit_parts:
+        index.setdefault(("NAME_TUPLE", c_promo_name, c_portal, c_altura, c_letra), rec)
+    if c_viv:
+        index.setdefault(("COD_VIV", c_viv), rec)
+    if c_promo and c_apt:
+        index.setdefault(("CODE_APT", c_promo, c_apt), rec)
+
+
+def _lookup_existing_apt(
+    index: dict[tuple[Any, ...], ExistingAptRecord],
+    cod_promo: str,
+    promocion_nombre: str,
+    portal: Any,
+    altura: Any,
+    letra: Any,
+    apt_code: str,
+    cod_vivienda: str,
+) -> Optional[ExistingAptRecord]:
+    c_promo = _canon_promo_code(cod_promo)
+    c_promo_name = _norm_key(promocion_nombre)
+    c_portal = _canon_portal(portal)
+    c_altura = _canon_altura(altura)
+    c_letra = _canon_letra(letra)
+    c_apt = _canon_apt(apt_code)
+    c_viv = _canon_cod_vivienda(cod_vivienda)
+    has_unit_parts = bool(c_portal or c_altura or c_letra)
+
+    candidates: list[tuple[Any, ...]] = []
+    if c_promo and has_unit_parts:
+        candidates.append(("CODE_TUPLE", c_promo, c_portal, c_altura, c_letra))
+    if c_promo_name and has_unit_parts:
+        candidates.append(("NAME_TUPLE", c_promo_name, c_portal, c_altura, c_letra))
+    if c_viv:
+        candidates.append(("COD_VIV", c_viv))
+    if c_promo and c_apt:
+        candidates.append(("CODE_APT", c_promo, c_apt))
+
+    for key in candidates:
+        found = index.get(key)
+        if found is not None:
+            return found
+    return None
+
+
+def _index_existing_apts(
     sheet_xml: str,
     shared_strings: list[str],
     data_start_row: int,
     data_end_row: int,
-) -> set[str]:
-    """Devuelve el conjunto normalizado de `CÓDIGO VIVIENDA` (col K) ya presentes en `APT INFO`."""
+) -> dict[tuple[Any, ...], ExistingAptRecord]:
+    """
+    Construye un índice robusto de todas las viviendas ya presentes en `APT INFO`,
+    comprobando promoción (código y nombre), portal, altura, letra, `APT` y `CÓDIGO VIVIENDA`.
+    """
     ns = {"m": MAIN_NS}
     root = ET.fromstring(sheet_xml.encode("utf-8"))
-    existing: set[str] = set()
+    index: dict[tuple[Any, ...], ExistingAptRecord] = {}
+
     for row_el in root.findall(".//m:sheetData/m:row", ns):
         r_num = int(row_el.attrib["r"])
         if r_num < data_start_row or r_num > data_end_row:
             continue
-        cod_viv = ""
+
         cod_promo = ""
+        promocion = ""
         apt = ""
+        portal = ""
+        altura = ""
+        letra = ""
+        cod_viv = ""
+
         for c in row_el.findall("m:c", ns):
             col = re.sub(r"\d+", "", c.attrib.get("r", ""))
-            if col == "K":
-                cod_viv = _read_cell_text(c, shared_strings).strip()
-            elif col == "B":
+            if col == "B":
                 cod_promo = _read_cell_text(c, shared_strings).strip()
+            elif col == "D":
+                promocion = _read_cell_text(c, shared_strings).strip()
             elif col == "E":
                 apt = _read_cell_text(c, shared_strings).strip()
-        key = cod_viv or (f"{cod_promo}.{apt}" if cod_promo and apt else "")
-        if key:
-            existing.add(_norm_key(key))
-    return existing
+            elif col == "F":
+                portal = _read_cell_text(c, shared_strings).strip()
+            elif col == "G":
+                altura = _read_cell_text(c, shared_strings).strip()
+            elif col == "H":
+                letra = _read_cell_text(c, shared_strings).strip()
+            elif col == "K":
+                cod_viv = _read_cell_text(c, shared_strings).strip()
+
+        if not cod_promo and not (portal or altura or letra) and not cod_viv:
+            continue
+
+        apt_resolved = apt if (apt and apt != "-") else build_apt_code(portal, altura, letra)
+        viv_resolved = (
+            cod_viv
+            if (cod_viv and cod_viv not in {".-", "."})
+            else (f"{cod_promo}.{apt_resolved}" if cod_promo and apt_resolved != "-" else "")
+        )
+        rec = ExistingAptRecord(
+            row_num=r_num,
+            cod_promo=cod_promo,
+            promocion=promocion,
+            apt_code=apt_resolved,
+            cod_vivienda=viv_resolved,
+            portal=portal,
+            altura=altura,
+            letra=letra,
+        )
+        _register_apt_in_index(index, rec)
+
+    return index
 
 
-def _collect_existing_historial_keys(
+def _collect_historial_index(
     sheet_xml: str,
     shared_strings: list[str],
     data_start_row: int,
     data_end_row: int,
-) -> set[tuple[str, str, Optional[float]]]:
+) -> tuple[
+    dict[str, list[tuple[int, int, Optional[float]]]],
+    set[tuple[int, str, Optional[float]]],
+    list[tuple[int, int]],
+]:
     """
-    Devuelve el conjunto de `(fecha_serial, cod_vivienda_norm, precio_redondeado)`
-    ya presentes en `HISTORIAL PRECIOS` para evitar duplicar el mismo día y vivienda.
+    Analiza `HISTORIAL PRECIOS` y devuelve:
+      - `entries_by_viv`: mapa `cod_viv_canon -> [(fecha_serial, row_num, precio_redondeado), ...]`
+      - `exact_keys`: conjunto `(fecha_serial, cod_viv_canon, precio_redondeado)`
+      - `row_dates`: lista `[(row_num, fecha_serial), ...]` en orden de aparición de filas
     """
     ns = {"m": MAIN_NS}
     root = ET.fromstring(sheet_xml.encode("utf-8"))
-    existing: set[tuple[str, str, Optional[float]]] = set()
+    entries_by_viv: dict[str, list[tuple[int, int, Optional[float]]]] = {}
+    exact_keys: set[tuple[int, str, Optional[float]]] = set()
+    row_dates: list[tuple[int, int]] = []
+
     for row_el in root.findall(".//m:sheetData/m:row", ns):
         r_num = int(row_el.attrib["r"])
         if r_num < data_start_row or r_num > data_end_row:
             continue
-        fecha_s = ""
+
+        fecha_num: Optional[int] = None
         cod_viv = ""
         cod_promo = ""
         apt = ""
         precio_val: Optional[float] = None
+
         for c in row_el.findall("m:c", ns):
             col = re.sub(r"\d+", "", c.attrib.get("r", ""))
             if col == "B":
-                fecha_s = _read_cell_text(c, shared_strings).strip()
+                fv = _as_int(_read_cell_text(c, shared_strings))
+                if fv is not None:
+                    fecha_num = fv
             elif col == "G":
                 cod_promo = _read_cell_text(c, shared_strings).strip()
             elif col == "J":
@@ -481,10 +718,57 @@ def _collect_existing_historial_keys(
             elif col == "L":
                 pv = _as_float(_read_cell_text(c, shared_strings))
                 precio_val = round(pv, 2) if pv is not None else None
+
+        if fecha_num is not None:
+            row_dates.append((r_num, fecha_num))
+
         key_viv = cod_viv or (f"{cod_promo}.{apt}" if cod_promo and apt else "")
-        if fecha_s and key_viv:
-            existing.add((fecha_s, _norm_key(key_viv), precio_val))
-    return existing
+        canon_viv = _canon_cod_vivienda(key_viv)
+        if canon_viv:
+            f_val = fecha_num if fecha_num is not None else 0
+            entries_by_viv.setdefault(canon_viv, []).append((f_val, r_num, precio_val))
+            if fecha_num is not None:
+                exact_keys.add((fecha_num, canon_viv, precio_val))
+
+    return entries_by_viv, exact_keys, row_dates
+
+
+def _find_hist_insert_row(
+    row_dates: list[tuple[int, int]],
+    fecha_serial: int,
+    fallback_insert_row: int,
+) -> int:
+    """
+    Calcula la fila de inserción en `HISTORIAL PRECIOS` manteniendo orden descendente
+    por `FECHA` (más recientes arriba), para que `VLOOKUP` en `APT INFO` devuelva siempre
+    el precio más reciente de la vivienda.
+    """
+    for r_num, r_fecha in row_dates:
+        if r_fecha <= fecha_serial:
+            return r_num
+    return fallback_insert_row
+
+
+def _latest_recorded_price_for_date(
+    entries: list[tuple[int, int, Optional[float]]],
+    fecha_serial: int,
+) -> Optional[float]:
+    """
+    Devuelve el último precio registrado aplicable para la vivienda en `fecha_serial`.
+    Prioriza la fecha más reciente (`-fecha_serial`) y, en caso de empate de fecha,
+    la fila superior (`row_num` menor, coincidiendo con `VLOOKUP`).
+    """
+    valid = [e for e in entries if e[2] is not None]
+    if not valid:
+        return None
+    valid.sort(key=lambda e: (-e[0], e[1]))
+    latest_fecha, _, latest_price = valid[0]
+    if fecha_serial >= latest_fecha:
+        return latest_price
+    earlier_or_same = [e for e in valid if e[0] <= fecha_serial]
+    if earlier_or_same:
+        return earlier_or_same[0][2]
+    return latest_price
 
 
 def _set_full_calc_on_load(workbook_xml: str) -> str:
@@ -627,14 +911,17 @@ def export_viviendas_to_estudio_mercado(
 
         hist_sc, hist_sr, hist_ec, hist_er, hist_totals = _parse_table_bounds(hist_table_xml)
         hist_template_row = hist_er - hist_totals  # ej. 1978 (antes de totales 1979)
-        hist_insert_row = hist_template_row + 1    # ej. 1979 (penúltima tras desplazar totales)
+        hist_fallback_insert_row = hist_template_row + 1
         hist_styles, hist_formulas = _extract_row_template(hist_sheet_xml, hist_template_row)
 
-        existing_apt = _collect_existing_apt_codes(
+        existing_apt_index = _index_existing_apts(
             apt_sheet_xml, ss_list, apt_sr + 1, apt_template_row
         )
-        existing_hist = _collect_existing_historial_keys(
+        hist_entries_by_viv, hist_exact_keys, hist_row_dates = _collect_historial_index(
             hist_sheet_xml, ss_list, hist_sr + 1, hist_template_row
+        )
+        hist_insert_row = _find_hist_insert_row(
+            hist_row_dates, fecha_serial, hist_fallback_insert_row
         )
 
         # Preparar filas a insertar y recolectar todas las cadenas para sharedStrings
@@ -657,7 +944,6 @@ def export_viviendas_to_estudio_mercado(
 
             apt_code = build_apt_code(portal_val, altura_val, letra_val)
             cod_vivienda = f"{cod_promo}.{apt_code}"
-            cod_viv_norm = _norm_key(cod_vivienda)
 
             hab_val = _as_int(_clean_val(data.get("HAB")))
             garajes_val = _as_int(_clean_val(data.get("GARAJES")))
@@ -668,12 +954,53 @@ def export_viviendas_to_estudio_mercado(
             precio_bruto_val = _as_float(_clean_val(data.get("PRECIO BRUTO")))
             duplex_val = _as_int(_clean_val(data.get("DUPLEX")))
 
-            # 1. Decidir inserción en APT INFO
-            if cod_viv_norm in existing_apt:
-                log.info("  APT INFO: vivienda ya existente %s (%s); omitida.", cod_vivienda, json_file.name)
+            # 1. Revisar promoción, portal, altura, letra y código en APT INFO para no duplicar
+            existing_rec = _lookup_existing_apt(
+                index=existing_apt_index,
+                cod_promo=cod_promo,
+                promocion_nombre=promo_upper,
+                portal=portal_val,
+                altura=altura_val,
+                letra=letra_val,
+                apt_code=apt_code,
+                cod_vivienda=cod_vivienda,
+            )
+
+            if existing_rec is not None:
+                log.info(
+                    "  APT INFO: vivienda ya existente %s (promoción=%s, portal=%s, altura=%s, letra=%s, fila %d); no se repite.",
+                    existing_rec.cod_vivienda or cod_vivienda,
+                    existing_rec.promocion or promo_upper,
+                    existing_rec.portal or portal_val,
+                    existing_rec.altura or altura_val,
+                    existing_rec.letra or letra_val,
+                    existing_rec.row_num,
+                )
                 stats["apt_skipped"] += 1
+                # Usar los códigos exactos ya presentes en APT INFO para que VLOOKUP enlace correctamente
+                hist_cod_promo = existing_rec.cod_promo or cod_promo
+                hist_apt_code = (
+                    existing_rec.apt_code
+                    if (existing_rec.apt_code and existing_rec.apt_code != "-")
+                    else apt_code
+                )
+                hist_cod_vivienda = (
+                    existing_rec.cod_vivienda
+                    if (existing_rec.cod_vivienda and existing_rec.cod_vivienda not in {".-", "."})
+                    else f"{hist_cod_promo}.{hist_apt_code}"
+                )
             else:
-                existing_apt.add(cod_viv_norm)
+                new_rec = ExistingAptRecord(
+                    row_num=apt_insert_row + len(apt_pending),
+                    cod_promo=cod_promo,
+                    promocion=promo_upper,
+                    apt_code=apt_code,
+                    cod_vivienda=cod_vivienda,
+                    portal="" if portal_val is None else str(portal_val),
+                    altura="" if altura_val is None else str(altura_val),
+                    letra="" if letra_val is None else str(letra_val),
+                )
+                _register_apt_in_index(existing_apt_index, new_rec)
                 apt_pending.append(
                     {
                         "json_name": json_file.name,
@@ -700,31 +1027,66 @@ def export_viviendas_to_estudio_mercado(
                     strings_needed.append(altura_val)
                 if isinstance(letra_val, str):
                     strings_needed.append(letra_val)
+                hist_cod_promo = cod_promo
+                hist_apt_code = apt_code
+                hist_cod_vivienda = cod_vivienda
 
-            # 2. Decidir inserción en HISTORIAL PRECIOS
+            # 2. Decidir inserción en HISTORIAL PRECIOS:
+            #    - Si la vivienda es nueva (o sin historial previo) y tiene precio -> se añade.
+            #    - Si la vivienda ya existía -> SOLO se añade si el precio ha cambiado.
             precio_cmp = round(precio_bruto_val, 2) if precio_bruto_val is not None else None
-            hist_key = (str(fecha_serial), cod_viv_norm, precio_cmp)
-            if hist_key in existing_hist:
+            hist_viv_canon = _canon_cod_vivienda(hist_cod_vivienda)
+            hist_exact_key = (fecha_serial, hist_viv_canon, precio_cmp)
+
+            if precio_cmp is None:
                 log.info(
-                    "  HISTORIAL PRECIOS: registro ya existente (%s, %s, %s); omitido.",
+                    "  HISTORIAL PRECIOS: %s sin precio en el anuncio (%s); omitido.",
+                    hist_cod_vivienda,
+                    json_file.name,
+                )
+                stats["hist_skipped"] += 1
+            elif hist_exact_key in hist_exact_keys:
+                log.info(
+                    "  HISTORIAL PRECIOS: registro ya existente (%s, %s, %s €); omitido.",
                     html_download_date.isoformat(),
-                    cod_vivienda,
+                    hist_cod_vivienda,
                     precio_cmp,
                 )
                 stats["hist_skipped"] += 1
             else:
-                existing_hist.add(hist_key)
-                hist_pending.append(
-                    {
-                        "json_name": json_file.name,
-                        "cod_promo": cod_promo,
-                        "apt_code": apt_code,
-                        "cod_vivienda": cod_vivienda,
-                        "precio_bruto": precio_bruto_val,
-                    }
-                )
-                strings_needed.append(cod_promo)
-                strings_needed.append(apt_code)
+                prev_entries = hist_entries_by_viv.get(hist_viv_canon, [])
+                prev_price = _latest_recorded_price_for_date(prev_entries, fecha_serial)
+
+                if prev_price is not None and prev_price == precio_cmp:
+                    log.info(
+                        "  HISTORIAL PRECIOS: %s mantiene el mismo precio (%s €); sin cambios.",
+                        hist_cod_vivienda,
+                        precio_cmp,
+                    )
+                    stats["hist_skipped"] += 1
+                else:
+                    if prev_price is not None:
+                        log.info(
+                            "  HISTORIAL PRECIOS: cambio de precio detectado en %s (%s € -> %s €); se registra nueva entrada.",
+                            hist_cod_vivienda,
+                            prev_price,
+                            precio_cmp,
+                        )
+                    hist_exact_keys.add(hist_exact_key)
+                    hist_entries_by_viv.setdefault(hist_viv_canon, []).insert(
+                        0, (fecha_serial, hist_insert_row + len(hist_pending), precio_cmp)
+                    )
+                    hist_pending.append(
+                        {
+                            "json_name": json_file.name,
+                            "cod_promo": hist_cod_promo,
+                            "apt_code": hist_apt_code,
+                            "cod_vivienda": hist_cod_vivienda,
+                            "precio_bruto": precio_bruto_val,
+                        }
+                    )
+                    strings_needed.append(hist_cod_promo)
+                    strings_needed.append(hist_apt_code)
 
         if not apt_pending and not hist_pending:
             log.info(

@@ -9,7 +9,7 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
 #define MyPromosFolderName "promociones auto-idealista"
@@ -41,7 +41,6 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "desktopicon"; Description: "Crear un acceso directo en el Escritorio"; GroupDescription: "Accesos directos:"
 
 [Dirs]
-Name: "{userdesktop}\{#MyPromosFolderName}"
 Name: "{app}\logs"
 Name: "{app}\plantilla"
 
@@ -80,7 +79,7 @@ Name: "{group}\Desinstalar {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; WorkingDir: "{app}"; Comment: "Selector gráfico y procesador de promociones Idealista"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"" --sync-only"; WorkingDir: "{app}"; StatusMsg: "Creando carpeta '{#MyPromosFolderName}' con todas las zonas y promociones en el Escritorio..."; Flags: runhidden
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"" --sync-only"; WorkingDir: "{app}"; StatusMsg: "Creando las carpetas de zonas y promociones en la ubicación seleccionada..."; Flags: runhidden
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\procesar_html.py"""; Description: "Ejecutar {#MyAppName} ahora"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyGuidePdf}"; Description: "Abrir la Guía de instalación y uso (PDF)"; Flags: shellexec nowait postinstall skipifsilent
 
@@ -88,6 +87,7 @@ Filename: "{app}\{#MyGuidePdf}"; Description: "Abrir la Guía de instalación y 
 var
   ApiKeyPage: TInputQueryWizardPage;
   ExcelPage: TInputFileWizardPage;
+  PromosDirPage: TInputDirWizardPage;
   GuideButton: TNewButton;
   TempGuidePath: String;
 
@@ -186,6 +186,20 @@ begin
     'Archivos de Excel (*.xlsx)|*.xlsx|Todos los archivos (*.*)|*.*',
     '.xlsx'
   );
+
+  PromosDirPage := CreateInputDirPage(
+    ExcelPage.ID,
+    'Carpeta de promociones (Zonas y Promociones)',
+    'Elige en qué lugar de tu equipo quieres guardar las carpetas de las promociones.',
+    'Dentro de esta carpeta se crearán automáticamente las subcarpetas de cada Zona y Promoción ' +
+    'donde guardarás los archivos .html de Idealista.' + #13#10#13#10 +
+    'Puedes dejar la ruta por defecto o pulsar "Examinar..." para elegir cualquier otra carpeta ' +
+    '(también podrás cambiarla fácilmente en cualquier momento desde Auto-Idealista).',
+    False,
+    '{#MyPromosFolderName}'
+  );
+  PromosDirPage.Add('Ubicación de la carpeta de promociones:');
+  PromosDirPage.Values[0] := ExpandConstant('{userdesktop}\{#MyPromosFolderName}');
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -237,10 +251,10 @@ var
   EnvPath: String;
   EnvContent: String;
   ChosenExcel: String;
+  ChosenPromosDir: String;
   DefaultExcel: String;
   TemplateExcel: String;
   TargetExcel: String;
-  PromosDesktopDir: String;
   ConfigPath: String;
   ConfigJson: String;
 begin
@@ -256,21 +270,24 @@ begin
     end;
 
     // 2. Configurar Excel elegido (o crear copia desde {app}\plantilla\) y carpeta
-    //    de promociones en el Escritorio ("promociones auto-idealista")
+    //    de promociones seleccionada por el usuario
     ChosenExcel := Trim(ExcelPage.Values[0]);
+    ChosenPromosDir := Trim(PromosDirPage.Values[0]);
+    if ChosenPromosDir = '' then
+      ChosenPromosDir := ExpandConstant('{userdesktop}\{#MyPromosFolderName}');
+
     DefaultExcel := ExpandConstant('{app}\{#MyExcelFilename}');
     TemplateExcel := ExpandConstant('{app}\plantilla\{#MyExcelFilename}');
-    PromosDesktopDir := ExpandConstant('{userdesktop}\{#MyPromosFolderName}');
     ConfigPath := ExpandConstant('{app}\config.json');
 
-    ForceDirectories(PromosDesktopDir);
+    ForceDirectories(ChosenPromosDir);
 
     if ChosenExcel <> '' then
     begin
       TargetExcel := ChosenExcel;
       ConfigJson := '{' + #13#10 +
         '  "excel_path": "' + JsonEscape(TargetExcel) + '",' + #13#10 +
-        '  "input_dir": "' + JsonEscape(PromosDesktopDir) + '"' + #13#10 +
+        '  "input_dir": "' + JsonEscape(ChosenPromosDir) + '"' + #13#10 +
         '}' + #13#10;
       SaveStringToFile(ConfigPath, ConfigJson, False);
     end
@@ -283,7 +300,7 @@ begin
       end;
       ConfigJson := '{' + #13#10 +
         '  "excel_path": "' + JsonEscape(TargetExcel) + '",' + #13#10 +
-        '  "input_dir": "' + JsonEscape(PromosDesktopDir) + '"' + #13#10 +
+        '  "input_dir": "' + JsonEscape(ChosenPromosDir) + '"' + #13#10 +
         '}' + #13#10;
       SaveStringToFile(ConfigPath, ConfigJson, False);
     end;

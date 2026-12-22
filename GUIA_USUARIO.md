@@ -65,8 +65,9 @@ Sigue los pasos pulsando **`Siguiente`**:
 | **2. Accesos directos** | Deja marcada la casilla **"Crear un acceso directo en el Escritorio"** para encontrar el programa fácilmente. |
 | **3. Configuración de Google Gemini API** | Haz clic en el recuadro **`GEMINI_API_KEY:`** y pega la clave `AIza...` del Paso 1 pulsando **`Ctrl + V`** (o clic derecho → *Pegar*).<br>*Si ya tenías el programa instalado y solo estás actualizándolo, déjalo vacío para conservar tu clave actual.* |
 | **4. Archivo Excel de Estudio de Mercado** | **• Si ya tienes tu propio archivo Excel** (`PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx`): pulsa **`Examinar...`**, búscalo en tu ordenador y selecciónalo.<br>**• Si no tienes ninguno todavía:** déjalo vacío; el instalador creará una copia lista para usar automáticamente. |
-| **5. Instalar** | Pulsa **`Instalar`** y espera unos momentos mientras se copian los archivos. |
-| **6. Finalizar** | Al terminar verás dos opciones: abrir **Auto-Idealista** y/o abrir esta **Guía de uso (PDF)**. Pulsa **`Finalizar`**. |
+| **5. Carpeta de promociones** | Elige dónde quieres guardar las carpetas de zonas, promociones y los archivos `.html` descargados *(por defecto en tu Escritorio: `promociones auto-idealista`)*. Podrás cambiar esta ubicación en cualquier momento desde la app. |
+| **6. Instalar** | Pulsa **`Instalar`** y espera unos momentos mientras se copian los archivos. |
+| **7. Finalizar** | Al terminar verás dos opciones: abrir **Auto-Idealista** y/o abrir esta **Guía de uso (PDF)**. Pulsa **`Finalizar`**. |
 
 ### 2.3. ¿Qué carpeta crea el instalador en tu Escritorio?
 
@@ -147,7 +148,7 @@ Haz doble clic en el acceso directo **`Auto-Idealista`** de tu Escritorio (o bú
 - Muestra todas las zonas de tu Excel.
 - Marca con un clic las zonas en las que quieres trabajar.
 - Las zonas que ya tienen archivos `.html` listos muestran una **etiqueta verde** (por ejemplo: `2 prom. · 3 HTML`).
-- Puedes usar los botones rápidos **`📂`** (abre la carpeta raíz en el Escritorio), **`Todas`** y **`Ninguna`**.
+- Puedes usar los botones rápidos **`Todas`** y **`Ninguna`**, y en la barra de ubicación de la carpeta los botones **`📂 Abrir`** (abre la carpeta en Windows) y **`Cambiar ubicación...`** (para mover o cambiar en un clic dónde se guardan las carpetas de promociones en tu equipo).
 
 #### Panel derecho: `2. PROMOCIONES`
 - Muestra las promociones de las zonas que hayas marcado a la izquierda.
@@ -164,7 +165,7 @@ Haz doble clic en el acceso directo **`Auto-Idealista`** de tu Escritorio (o bú
    - Descarga los planos de piso incluidos en cada anuncio.
    - Lee las superficies y datos de cada plano con OCR local *(es normal que cada plano tarde entre 15 y 60 segundos según el ordenador)*.
    - Envía la información a Google Gemini para estructurarla.
-   - Inserta las viviendas nuevas en **`APT INFO`** y los precios en **`HISTORIAL PRECIOS`** (sin duplicar viviendas que ya existieran previamente).
+   - Revisa promoción, portal, altura, letra y código de cada vivienda para **no repetir nunca viviendas ya existentes en `APT INFO`**. Si una vivienda ya existía y su **precio ha cambiado**, añade únicamente el nuevo precio en **`HISTORIAL PRECIOS`** (sin duplicarla en `APT INFO` ni repetir precios sin cambios).
 5. Cuando el mensaje superior muestre **"Procesamiento completado correctamente"**, pulsa **`Abrir Excel`** para revisar el resultado.
 
 ### 4.3. Cómo añadir una promoción nueva que no está en el Excel
@@ -181,21 +182,26 @@ Si encuentras en Idealista una promoción nueva que todavía no aparece en la li
 
 ---
 
-## Paso 5: Configuración — Excel, Clave API y cómo actualizar el nombre del modelo de Google
+## Paso 5: Configuración — Excel, Carpeta de promociones, Clave API y Modelo de Google
 
-Desde el botón **`⚙ Configuración`** (en la barra superior del programa) puedes cambiar en cualquier momento los 3 ajustes principales:
+Desde el botón **`⚙ Configuración`** (en la barra superior del programa) puedes cambiar en cualquier momento los 4 ajustes principales:
 
 ### 5.1. Cambiar el archivo Excel de trabajo
 En la **Sección 1 (Archivo Excel de Estudio de Mercado)**:
 - Pulsa **`Buscar Excel...`** para elegir otro archivo `.xlsx` de tu ordenador (debe contener las pestañas `PROMOCIONES`, `APT INFO` e `HISTORIAL PRECIOS`).
 - O pulsa **`Crear copia por defecto aquí`** si quieres generar una copia nueva y limpia desde la plantilla.
 
-### 5.2. Cambiar o actualizar tu clave API de Google Gemini
-En la **Sección 2 (Clave API de Google Gemini)**:
+### 5.2. Cambiar la ubicación de las carpetas de promociones en tu equipo
+Puedes mover o cambiar la carpeta donde se guardan todas las zonas, promociones y archivos `.html` de dos formas muy rápidas:
+- **Desde la pantalla principal (1 clic):** en el panel izquierdo (`1. ZONAS`), pulsa el botón **`Cambiar ubicación...`**, elige la nueva carpeta en tu ordenador y decide si quieres **mover automáticamente** tus carpetas/HTML actuales a esa ubicación o empezar con carpetas vacías en la nueva ruta.
+- **Desde `⚙ Configuración`:** en la **Sección 2 (Carpeta de promociones en este equipo)**, pulsa **`Cambiar carpeta...`**, deja marcada la casilla *"Mover las carpetas y HTML actuales a la nueva ubicación"* si quieres trasladar tus archivos, y pulsa **`Guardar configuración`**.
+
+### 5.3. Cambiar o actualizar tu clave API de Google Gemini
+En la **Sección 3 (Clave API de Google Gemini)**:
 - Haz clic en el enlace azul de Google AI Studio si necesitas crear una clave nueva.
 - Borra la clave anterior, pega la nueva con **`Ctrl + V`** (puedes marcar **`Mostrar clave`** para comprobar que se pegó bien) y pulsa **`Guardar configuración`**.
 
-### 5.3. Cómo actualizar el nombre del modelo de Google Gemini
+### 5.4. Cómo actualizar el nombre del modelo de Google Gemini
 
 De vez en cuando, Google publica versiones nuevas de su inteligencia artificial Gemini y retira los modelos antiguos (por ejemplo, cambia un modelo antiguo por uno más reciente). Si eso ocurre, **no necesitas reinstalar el programa ni tocar archivos técnicos**: puedes actualizar el nombre del modelo de dos formas muy sencillas.
 
@@ -213,7 +219,7 @@ Si estás procesando promociones y Google indica que el modelo configurado ya no
 
 #### Forma B — Manualmente en cualquier momento
 1. Abre Auto-Idealista y pulsa **`⚙ Configuración`** (arriba a la derecha).
-2. Ve a la **Sección 3: Modelo de Google Gemini**.
+2. Ve a la **Sección 4: Modelo de Google Gemini**.
 3. Si no sabes qué nombre poner, haz clic en el enlace azul **`Ver modelos oficiales disponibles`** para consultar el listado oficial de Google.
 4. Borra el nombre antiguo en el recuadro y escribe o pega el nuevo código de modelo (en minúsculas y con guiones).
 5. Pulsa **`Guardar configuración`**.

@@ -508,14 +508,26 @@ def export_gemini_jsons_to_excel(
         log.warning("Ninguna columna del JSON de Gemini coincide con las cabeceras de %s.", excel_path.name)
         return 0, 0
 
-    # Construir firmas de filas existentes para evitar duplicados en re-ejecuciones
+    # Construir mapa de viviendas existentes por identidad (promoción + portal + altura + letra)
+    # para no repetir nunca la misma vivienda aunque cambie el precio.
+    id_keys = [
+        k
+        for k in ("CÓDIGO PROMOCIÓN", "PROMOCIÓN", "PORTAL", "ALTURA", "LETRA")
+        if k in header_to_col
+    ]
+    existing_by_id: dict[tuple[Any, ...], int] = {}
     existing_signatures: set[tuple[Any, ...]] = set()
     for r in range(2, ws.max_row + 1):
         sig = tuple(_norm_compare_val(ws.cell(r, header_to_col[k]).value) for k in tracked_keys)
         if any(v is not None for v in sig):
             existing_signatures.add(sig)
+        if id_keys:
+            id_sig = tuple(_norm_compare_val(ws.cell(r, header_to_col[k]).value) for k in id_keys)
+            if any(v is not None for v in id_sig):
+                existing_by_id.setdefault(id_sig, r)
 
     added = 0
+    updated = 0
     skipped = 0
 
     for json_file in gemini_json_files:
@@ -539,18 +551,48 @@ def export_gemini_jsons_to_excel(
             skipped += 1
             continue
 
+        id_sig = tuple(_norm_compare_val(row_values.get(k)) for k in id_keys) if id_keys else ()
+        if id_keys and any(v is not None for v in id_sig) and id_sig in existing_by_id:
+            existing_row = existing_by_id[id_sig]
+            precio_col = header_to_col.get("PRECIO BRUTO")
+            new_precio = row_values.get("PRECIO BRUTO")
+            if precio_col is not None and new_precio is not None:
+                old_precio = ws.cell(existing_row, precio_col).value
+                if _norm_compare_val(old_precio) != _norm_compare_val(new_precio):
+                    ws.cell(existing_row, precio_col, new_precio)
+                    updated += 1
+                    log.info(
+                        "  Excel: vivienda ya existente en fila %d (%s); precio actualizado (%s -> %s) sin duplicar.",
+                        existing_row,
+                        json_file.name,
+                        old_precio,
+                        new_precio,
+                    )
+                    continue
+            log.info("  Excel: vivienda ya existente en fila %d (%s); omitida.", existing_row, json_file.name)
+            skipped += 1
+            continue
+
         new_row = ws.max_row + 1
         for key, val in row_values.items():
             if val is not None:
                 ws.cell(new_row, header_to_col[key], val)
 
         existing_signatures.add(sig)
+        if id_keys and any(v is not None for v in id_sig):
+            existing_by_id[id_sig] = new_row
         added += 1
         log.info("  Excel: fila %d añadida desde %s.", new_row, json_file.name)
 
-    if added > 0:
+    if added > 0 or updated > 0:
         wb.save(excel_path)
-        log.info("Excel actualizado (%s): %d fila(s) añadida(s), %d omitida(s).", excel_path.name, added, skipped)
+        log.info(
+            "Excel actualizado (%s): %d fila(s) añadida(s), %d actualizada(s), %d omitida(s).",
+            excel_path.name,
+            added,
+            updated,
+            skipped,
+        )
     else:
         log.info("Excel sin cambios (%s): %d fila(s) ya existente(s).", excel_path.name, skipped)
 
@@ -647,6 +689,7 @@ def process_html_file(
         ocr_failed = True
 
     # 4. Enviar cada .json (OCR) + .txt a Gemini (Google AI Studio)
+    #    Si el .txt cambió (p. ej. anuncio actualizado con nuevo precio), forzamos re-extracción.
     gemini_json_files: list[Path] = []
     gemini_failed = False
     if ocr_json_files:
@@ -654,6 +697,7 @@ def process_html_file(
             gemini_json_files = procesar_carpeta_gemini(
                 output_dir,
                 logger=logger,
+                force=(txt_status == "updated"),
                 on_model_error=on_model_error,
             )
         except Exception:
@@ -862,30 +906,30 @@ def main() -> int:
             on_model_error=prompt_model_not_found_standalone,
         )
 
-    # Interfaz gráfica de bienvenida (selección de zonas/promociones, configuración de Excel/API/modelo)
+    # Interfaz gráfica de bienvenida (selección de zonas/promociones, configuración de Excel/carpetas/API/modelo)
     logger.info("Abriendo selector gráfico de zonas y promociones...")
     gui_res = select_promociones_gui(
         input_dir=input_dir,
         excel_path=promos_excel,
         logger=logger,
-        on_excel_changed=lambda new_xl: sync_promociones_folders(
-            input_dir,
+        on_folders_sync=lambda active_dir, active_xl: sync_promociones_folders(
+            active_dir,
             logger=logger,
-            excel_candidates=(new_xl,),
+            excel_candidates=(active_xl,),
         ),
     )
     if not gui_res:
         logger.info("Operación cancelada por el usuario.")
         return 0
 
-    selected_promos, active_excel = gui_res
+    selected_promos, active_excel, active_input_dir = gui_res
 
     return run_processing_with_progress_gui(
         process_fn=lambda log, model_err_cb: process_selected_promociones(
             selected_promos,
             log,
             estudio_excel_path=active_excel,
-            input_dir=input_dir,
+            input_dir=active_input_dir,
             on_model_error=model_err_cb,
         ),
         logger=logger,

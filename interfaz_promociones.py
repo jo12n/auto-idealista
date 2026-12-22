@@ -45,11 +45,15 @@ from app_paths import (
     LOGS_DIR,
     create_default_excel_copy,
     get_configured_excel_path,
+    has_promociones_content,
     mask_api_key,
+    move_promociones_contents,
     read_gemini_api_key,
     save_gemini_api_key,
     set_configured_excel_path,
+    set_configured_input_dir,
     validate_estudio_excel,
+    validate_input_dir_change,
 )
 from estructurar_vivienda_gemini import (
     GOOGLE_MODELS_DOCS_URL,
@@ -1070,14 +1074,16 @@ class ConfigDialog(tk.Toplevel):
     """
     Diálogo modal unificado de Configuración:
       1. Archivo Excel de Estudio de Mercado (`Buscar Excel...` o `Crear copia por defecto`).
-      2. Clave API de Google Gemini (`GEMINI_API_KEY` en `.env`).
-      3. Nombre del modelo de Google Gemini (con enlace a la página oficial de Google).
+      2. Carpeta de promociones (Zonas y Promociones) en el equipo (`Cambiar carpeta...`).
+      3. Clave API de Google Gemini (`GEMINI_API_KEY` en `.env`).
+      4. Nombre del modelo de Google Gemini (con enlace a la página oficial de Google).
     """
 
     def __init__(
         self,
         parent: tk.Tk,
         current_excel_path: Path,
+        current_input_dir: Path,
         env_file: Path = ENV_FILE,
         first_run: bool = False,
     ) -> None:
@@ -1091,15 +1097,19 @@ class ConfigDialog(tk.Toplevel):
         self.env_file = env_file
         self.saved = False
         self.selected_excel_path: Path = current_excel_path
+        self.current_input_dir: Path = current_input_dir
+        self.selected_input_dir: Path = current_input_dir
 
         self.excel_var = tk.StringVar(
             value=str(current_excel_path) if current_excel_path.is_file() else ""
         )
+        self.input_dir_var = tk.StringVar(value=str(current_input_dir))
+        self.move_dir_var = tk.BooleanVar(value=True)
         self.key_var = tk.StringVar(value=read_gemini_api_key(env_file))
         self.show_var = tk.BooleanVar(value=False)
         self.model_var = tk.StringVar(value=get_current_model_name())
 
-        container = tk.Frame(self, bg=BG_APP, padx=22, pady=18)
+        container = tk.Frame(self, bg=BG_APP, padx=20, pady=14)
         container.pack(fill="both", expand=True)
 
         title_txt = (
@@ -1110,18 +1120,18 @@ class ConfigDialog(tk.Toplevel):
         tk.Label(
             container,
             text=title_txt,
-            font=("Segoe UI", 13, "bold"),
+            font=("Segoe UI", 12, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_APP,
         ).pack(anchor="w")
 
         tk.Label(
             container,
-            text="Configura el archivo Excel de estudio de mercado, tu clave API y el modelo de Google Gemini.",
+            text="Configura el archivo Excel, la carpeta de promociones, tu clave API y el modelo de Google Gemini.",
             font=("Segoe UI", 9),
             fg=TEXT_MUTED,
             bg=BG_APP,
-        ).pack(anchor="w", pady=(2, 14))
+        ).pack(anchor="w", pady=(2, 10))
 
         # --- SECCIÓN 1: EXCEL ---
         excel_card = tk.Frame(
@@ -1129,10 +1139,10 @@ class ConfigDialog(tk.Toplevel):
             bg=BG_CARD,
             highlightbackground=BORDER_COLOR,
             highlightthickness=1,
-            padx=14,
-            pady=12,
+            padx=12,
+            pady=9,
         )
-        excel_card.pack(fill="x", pady=(0, 12))
+        excel_card.pack(fill="x", pady=(0, 9))
 
         tk.Label(
             excel_card,
@@ -1144,12 +1154,12 @@ class ConfigDialog(tk.Toplevel):
 
         tk.Label(
             excel_card,
-            text="Busca y selecciona tu Excel existente (con pestañas PROMOCIONES, APT INFO e HISTORIAL PRECIOS)\no crea una copia por defecto en la carpeta de la aplicación.",
+            text="Selecciona tu Excel existente (con pestañas PROMOCIONES, APT INFO e HISTORIAL PRECIOS) o crea una copia.",
             font=("Segoe UI", 8),
             fg=TEXT_MUTED,
             bg=BG_CARD,
             justify="left",
-        ).pack(anchor="w", pady=(2, 8))
+        ).pack(anchor="w", pady=(1, 6))
 
         excel_row = tk.Frame(excel_card, bg=BG_CARD)
         excel_row.pack(fill="x")
@@ -1178,7 +1188,7 @@ class ConfigDialog(tk.Toplevel):
         ).pack(side="left", padx=(8, 0))
 
         excel_btns = tk.Frame(excel_card, bg=BG_CARD)
-        excel_btns.pack(fill="x", pady=(8, 0))
+        excel_btns.pack(fill="x", pady=(6, 0))
 
         tk.Button(
             excel_btns,
@@ -1189,7 +1199,7 @@ class ConfigDialog(tk.Toplevel):
             activebackground="#DCE4F0",
             relief="flat",
             padx=10,
-            pady=4,
+            pady=3,
             cursor="hand2",
             command=self._create_default_copy,
         ).pack(side="left")
@@ -1203,20 +1213,101 @@ class ConfigDialog(tk.Toplevel):
         )
         self.excel_status_lbl.pack(side="left", padx=(10, 0))
 
-        # --- SECCIÓN 2: GEMINI API KEY ---
+        # --- SECCIÓN 2: CARPETA DE PROMOCIONES ---
+        dir_card = tk.Frame(
+            container,
+            bg=BG_CARD,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+            padx=12,
+            pady=9,
+        )
+        dir_card.pack(fill="x", pady=(0, 9))
+
+        tk.Label(
+            dir_card,
+            text="2. Carpeta de promociones en este equipo (Zonas y Promociones)",
+            font=("Segoe UI", 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_CARD,
+        ).pack(anchor="w")
+
+        tk.Label(
+            dir_card,
+            text="Ubicación donde se guardan las carpetas de zonas, promociones y los archivos .html descargados.",
+            font=("Segoe UI", 8),
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            justify="left",
+        ).pack(anchor="w", pady=(1, 6))
+
+        dir_row = tk.Frame(dir_card, bg=BG_CARD)
+        dir_row.pack(fill="x")
+
+        self.input_dir_entry = ttk.Entry(
+            dir_row,
+            textvariable=self.input_dir_var,
+            width=54,
+            font=("Segoe UI", 9),
+        )
+        self.input_dir_entry.pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            dir_row,
+            text="Cambiar carpeta...",
+            font=("Segoe UI", 9, "bold"),
+            bg=ACCENT_BLUE,
+            fg="white",
+            activebackground=ACCENT_BLUE_HOVER,
+            activeforeground="white",
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self._browse_input_dir,
+        ).pack(side="left", padx=(8, 0))
+
+        dir_opts = tk.Frame(dir_card, bg=BG_CARD)
+        dir_opts.pack(fill="x", pady=(5, 0))
+
+        tk.Checkbutton(
+            dir_opts,
+            text="Mover las carpetas y HTML actuales a la nueva ubicación (si cambia la ruta)",
+            variable=self.move_dir_var,
+            bg=BG_CARD,
+            activebackground=BG_CARD,
+            font=("Segoe UI", 8),
+            fg=TEXT_MUTED,
+        ).pack(side="left")
+
+        tk.Button(
+            dir_opts,
+            text="📂 Abrir",
+            font=("Segoe UI", 8),
+            bg="#E9EEF5",
+            fg=TEXT_PRIMARY,
+            activebackground="#DCE4F0",
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self._open_selected_input_dir,
+        ).pack(side="right")
+
+        # --- SECCIÓN 3: GEMINI API KEY ---
         key_card = tk.Frame(
             container,
             bg=BG_CARD,
             highlightbackground=BORDER_COLOR,
             highlightthickness=1,
-            padx=14,
-            pady=12,
+            padx=12,
+            pady=9,
         )
-        key_card.pack(fill="x", pady=(0, 12))
+        key_card.pack(fill="x", pady=(0, 9))
 
         tk.Label(
             key_card,
-            text="2. Clave API de Google Gemini (GEMINI_API_KEY)",
+            text="3. Clave API de Google Gemini (GEMINI_API_KEY)",
             font=("Segoe UI", 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_CARD,
@@ -1230,7 +1321,7 @@ class ConfigDialog(tk.Toplevel):
             bg=BG_CARD,
             cursor="hand2",
         )
-        key_link.pack(anchor="w", pady=(2, 6))
+        key_link.pack(anchor="w", pady=(1, 4))
         key_link.bind("<Button-1>", lambda _e: webbrowser.open("https://aistudio.google.com/apikey"))
 
         self.entry = ttk.Entry(
@@ -1240,7 +1331,7 @@ class ConfigDialog(tk.Toplevel):
             font=("Consolas", 10),
             show="•",
         )
-        self.entry.pack(fill="x", pady=(2, 4))
+        self.entry.pack(fill="x", pady=(1, 2))
 
         tk.Checkbutton(
             key_card,
@@ -1253,20 +1344,20 @@ class ConfigDialog(tk.Toplevel):
             command=self._toggle_show,
         ).pack(anchor="w")
 
-        # --- SECCIÓN 3: MODELO DE GOOGLE GEMINI ---
+        # --- SECCIÓN 4: MODELO DE GOOGLE GEMINI ---
         model_card = tk.Frame(
             container,
             bg=BG_CARD,
             highlightbackground=BORDER_COLOR,
             highlightthickness=1,
-            padx=14,
-            pady=12,
+            padx=12,
+            pady=9,
         )
-        model_card.pack(fill="x", pady=(0, 16))
+        model_card.pack(fill="x", pady=(0, 12))
 
         tk.Label(
             model_card,
-            text="3. Modelo de Google Gemini (guardado en el código del programa)",
+            text="4. Modelo de Google Gemini (guardado en el código del programa)",
             font=("Segoe UI", 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_CARD,
@@ -1280,7 +1371,7 @@ class ConfigDialog(tk.Toplevel):
             bg=BG_CARD,
             cursor="hand2",
         )
-        model_link.pack(anchor="w", pady=(2, 6))
+        model_link.pack(anchor="w", pady=(1, 4))
         model_link.bind("<Button-1>", lambda _e: webbrowser.open(GOOGLE_MODELS_DOCS_URL))
 
         self.model_entry = ttk.Entry(
@@ -1328,12 +1419,31 @@ class ConfigDialog(tk.Toplevel):
         self.update_idletasks()
         px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-        self.geometry(f"+{max(30, px)}+{max(30, py)}")
+        self.geometry(f"+{max(20, px)}+{max(20, py)}")
 
         self.bind("<Escape>", lambda _e: self.destroy())
 
     def _toggle_show(self) -> None:
         self.entry.configure(show="" if self.show_var.get() else "•")
+
+    def _browse_input_dir(self) -> None:
+        cur_raw = self.input_dir_var.get().strip()
+        init_dir = cur_raw if (cur_raw and Path(cur_raw).is_dir()) else str(Path.home())
+        chosen = filedialog.askdirectory(
+            parent=self,
+            title="Seleccionar carpeta para las promociones",
+            initialdir=init_dir,
+        )
+        if chosen:
+            self.input_dir_var.set(str(Path(chosen)))
+
+    def _open_selected_input_dir(self) -> None:
+        raw = self.input_dir_var.get().strip()
+        target = Path(raw) if raw else self.current_input_dir
+        try:
+            _open_folder_in_explorer(target)
+        except Exception as exc:
+            messagebox.showerror("Error abriendo carpeta", str(exc), parent=self)
 
     def _refresh_excel_status(self) -> None:
         raw = self.excel_var.get().strip()
@@ -1403,7 +1513,35 @@ class ConfigDialog(tk.Toplevel):
                 return
             set_configured_excel_path(chosen_excel)
 
-        # 2. Guardar GEMINI_API_KEY si se proporcionó
+        # 2. Resolver carpeta de promociones (mover si procede y guardar en config.json)
+        raw_dir = self.input_dir_var.get().strip()
+        chosen_dir = Path(raw_dir) if raw_dir else self.current_input_dir
+        want_move = bool(self.move_dir_var.get())
+        ok_dir, err_dir = validate_input_dir_change(
+            chosen_dir,
+            old_dir=self.current_input_dir,
+            move_contents=want_move,
+        )
+        if not ok_dir:
+            messagebox.showerror("Carpeta de promociones no válida", err_dir, parent=self)
+            return
+
+        old_res = self.current_input_dir.resolve()
+        new_res = chosen_dir.resolve()
+        if new_res != old_res:
+            try:
+                if want_move and has_promociones_content(old_res):
+                    move_promociones_contents(old_res, new_res)
+                new_res = set_configured_input_dir(new_res)
+            except Exception as exc:
+                messagebox.showerror(
+                    "Error cambiando carpeta de promociones",
+                    f"No se pudo cambiar la ubicación de las carpetas de promociones:\n\n{exc}",
+                    parent=self,
+                )
+                return
+
+        # 3. Guardar GEMINI_API_KEY si se proporcionó
         api_key = self.key_var.get().strip()
         if api_key:
             try:
@@ -1412,7 +1550,7 @@ class ConfigDialog(tk.Toplevel):
                 messagebox.showerror("Error guardando .env", str(exc), parent=self)
                 return
 
-        # 3. Actualizar modelo de Google en el código si cambió
+        # 4. Actualizar modelo de Google en el código si cambió
         new_model = self.model_var.get().strip()
         if not new_model:
             messagebox.showwarning(
@@ -1430,6 +1568,7 @@ class ConfigDialog(tk.Toplevel):
                 return
 
         self.selected_excel_path = chosen_excel
+        self.selected_input_dir = new_res
         self.saved = True
         self.destroy()
 
@@ -1643,11 +1782,13 @@ class PromocionesSelectorApp:
         excel_path: Path,
         logger: Optional[logging.Logger] = None,
         on_excel_changed: Optional[Callable[[Path], None]] = None,
+        on_folders_sync: Optional[Callable[[Path, Path], None]] = None,
     ) -> None:
         self.input_dir = input_dir
         self.excel_path = excel_path
         self.logger = logger
         self.on_excel_changed = on_excel_changed
+        self.on_folders_sync = on_folders_sync
 
         self.zonas: list[ZonaInfo] = []
         self.promociones: list[PromocionInfo] = []
@@ -1824,13 +1965,14 @@ class PromocionesSelectorApp:
         left_top = tk.Frame(left_card, bg="#F8FAFC", padx=12, pady=10)
         left_top.pack(fill="x")
 
-        tk.Label(
+        self.zonas_title_lbl = tk.Label(
             left_top,
             text=f"1. ZONAS ({self.input_dir.name})",
             font=("Segoe UI", 10, "bold"),
             fg=TEXT_PRIMARY,
             bg="#F8FAFC",
-        ).pack(side="left")
+        )
+        self.zonas_title_lbl.pack(side="left")
 
         tk.Button(
             left_top,
@@ -1860,19 +2002,49 @@ class PromocionesSelectorApp:
             command=self._select_all_zonas,
         ).pack(side="right", padx=(0, 6))
 
+        # Barra de ubicación de la carpeta de promociones (abrir o cambiar en 1 clic)
+        folder_bar = tk.Frame(left_card, bg="#F1F5F9", padx=12, pady=6)
+        folder_bar.pack(fill="x")
+
+        self.input_dir_lbl = tk.Label(
+            folder_bar,
+            text="",
+            font=("Segoe UI", 8),
+            fg=TEXT_MUTED,
+            bg="#F1F5F9",
+            anchor="w",
+        )
+        self.input_dir_lbl.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
         tk.Button(
-            left_top,
-            text="📂",
+            folder_bar,
+            text="Cambiar ubicación...",
+            font=("Segoe UI", 8, "bold"),
+            bg="#DCE6F5",
+            fg=BG_HEADER,
+            activebackground="#C9DAF2",
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self._on_change_input_dir,
+        ).pack(side="right")
+
+        tk.Button(
+            folder_bar,
+            text="📂 Abrir",
             font=("Segoe UI", 8),
             bg="#E9EEF5",
             fg=TEXT_PRIMARY,
             activebackground="#DCE4F0",
             relief="flat",
-            padx=6,
-            pady=3,
+            padx=7,
+            pady=2,
             cursor="hand2",
             command=lambda: _open_folder_in_explorer(self.input_dir),
         ).pack(side="right", padx=(0, 6))
+
+        self._refresh_input_dir_labels()
 
         tk.Frame(left_card, bg=BORDER_COLOR, height=1).pack(fill="x")
 
@@ -2563,25 +2735,111 @@ class PromocionesSelectorApp:
             self.confirmed_result = None
             self.root.destroy()
 
+    def _refresh_input_dir_labels(self) -> None:
+        self.zonas_title_lbl.configure(text=f"1. ZONAS ({self.input_dir.name})")
+        full_str = str(self.input_dir)
+        short_str = full_str if len(full_str) <= 44 else f"...{full_str[-41:]}"
+        self.input_dir_lbl.configure(text=f"📁 {short_str}")
+
+    def _sync_folders_now(self) -> None:
+        if not self.excel_path.is_file():
+            return
+        try:
+            if self.on_folders_sync is not None:
+                self.on_folders_sync(self.input_dir, self.excel_path)
+            elif self.on_excel_changed is not None:
+                self.on_excel_changed(self.excel_path)
+        except Exception as exc:
+            if self.logger:
+                self.logger.warning("Error sincronizando carpetas de zonas/promociones: %s", exc)
+
+    def _on_change_input_dir(self) -> None:
+        init_dir = str(self.input_dir.parent if self.input_dir.exists() else Path.home())
+        chosen = filedialog.askdirectory(
+            parent=self.root,
+            title="Seleccionar nueva ubicación para las carpetas de promociones",
+            initialdir=init_dir,
+        )
+        if not chosen:
+            return
+
+        new_dir = Path(chosen).resolve()
+        old_dir = self.input_dir.resolve()
+        if new_dir == old_dir:
+            return
+
+        move_now = False
+        if has_promociones_content(old_dir):
+            choice = messagebox.askyesnocancel(
+                "Cambiar ubicación de promociones",
+                f"Nueva ubicación elegida:\n{new_dir}\n\n"
+                f"¿Quieres MOVER tus carpetas actuales de zonas, promociones y HTML "
+                f"desde:\n{old_dir}\n\n"
+                "• Sí: mueve todas las carpetas y archivos a la nueva ubicación.\n"
+                "• No: usa la nueva carpeta sin mover los archivos anteriores (creará las carpetas vacías que falten).\n"
+                "• Cancelar: mantiene la ubicación actual.",
+                parent=self.root,
+            )
+            if choice is None:
+                return
+            move_now = bool(choice)
+
+        ok, err = validate_input_dir_change(new_dir, old_dir=old_dir, move_contents=move_now)
+        if not ok:
+            messagebox.showerror("Ubicación no válida", err, parent=self.root)
+            return
+
+        moved_count = 0
+        skipped_count = 0
+        try:
+            if move_now:
+                moved_count, skipped_count = move_promociones_contents(old_dir, new_dir)
+            self.input_dir = set_configured_input_dir(new_dir)
+        except Exception as exc:
+            messagebox.showerror(
+                "Error cambiando ubicación",
+                f"No se pudo cambiar la ubicación de las carpetas de promociones:\n\n{exc}",
+                parent=self.root,
+            )
+            return
+
+        self._sync_folders_now()
+        self._refresh_input_dir_labels()
+        if self.excel_path.is_file():
+            self._reload_catalog(auto_select_zones_with_html=True)
+
+        extra = ""
+        if move_now:
+            extra = f"\n\nElementos movidos: {moved_count}"
+            if skipped_count:
+                extra += f" (omitidos por ya existir: {skipped_count})"
+        messagebox.showinfo(
+            "Ubicación actualizada",
+            f"La carpeta de promociones ahora es:\n\n{self.input_dir}{extra}",
+            parent=self.root,
+        )
+
     def _on_configure(self, first_run: bool = False) -> None:
         old_excel = self.excel_path
+        old_input_dir = self.input_dir
         dlg = ConfigDialog(
             self.root,
             current_excel_path=self.excel_path,
+            current_input_dir=self.input_dir,
             env_file=ENV_FILE,
             first_run=first_run,
         )
         self.root.wait_window(dlg)
         if dlg.saved:
             self.excel_path = dlg.selected_excel_path
-            if self.on_excel_changed is not None and (
+            self.input_dir = dlg.selected_input_dir
+            excel_changed = (
                 not old_excel.exists() or old_excel.resolve() != self.excel_path.resolve()
-            ):
-                try:
-                    self.on_excel_changed(self.excel_path)
-                except Exception as exc:
-                    if self.logger:
-                        self.logger.warning("Error sincronizando carpetas tras cambiar Excel: %s", exc)
+            )
+            dir_changed = old_input_dir.resolve() != self.input_dir.resolve()
+            if excel_changed or dir_changed:
+                self._sync_folders_now()
+            self._refresh_input_dir_labels()
             if self.excel_path.is_file():
                 self._reload_catalog(auto_select_zones_with_html=True)
         self._refresh_config_button()
@@ -2626,11 +2884,11 @@ class PromocionesSelectorApp:
         self.confirmed_result = None
         self.root.destroy()
 
-    def run(self) -> Optional[tuple[list[PromocionInfo], Path]]:
+    def run(self) -> Optional[tuple[list[PromocionInfo], Path, Path]]:
         self.root.mainloop()
         if self.confirmed_result is None:
             return None
-        return self.confirmed_result, self.excel_path
+        return self.confirmed_result, self.excel_path, self.input_dir
 
 
 class _QueueLogHandler(logging.Handler):
@@ -2873,9 +3131,10 @@ def select_promociones_gui(
     excel_path: Path,
     logger: Optional[logging.Logger] = None,
     on_excel_changed: Optional[Callable[[Path], None]] = None,
-) -> Optional[tuple[list[PromocionInfo], Path]]:
+    on_folders_sync: Optional[Callable[[Path, Path], None]] = None,
+) -> Optional[tuple[list[PromocionInfo], Path, Path]]:
     """
-    Abre la ventana de bienvenida y devuelve `(promociones_seleccionadas, excel_activo)`
+    Abre la ventana de bienvenida y devuelve `(promociones_seleccionadas, excel_activo, carpeta_promociones)`
     (o `None` si el usuario cancela).
     """
     app = PromocionesSelectorApp(
@@ -2883,5 +3142,6 @@ def select_promociones_gui(
         excel_path=excel_path,
         logger=logger,
         on_excel_changed=on_excel_changed,
+        on_folders_sync=on_folders_sync,
     )
     return app.run()

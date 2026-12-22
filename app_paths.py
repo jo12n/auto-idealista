@@ -164,6 +164,102 @@ def set_configured_input_dir(input_dir: Path, config_file: Path = CONFIG_FILE) -
     return resolved
 
 
+def has_promociones_content(folder: Path) -> bool:
+    """Devuelve True si `folder` existe y contiene alguna subcarpeta o archivo."""
+    if not folder.is_dir():
+        return False
+    try:
+        return any(folder.iterdir())
+    except OSError:
+        return False
+
+
+def _is_subpath(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def validate_input_dir_change(
+    new_dir: Path,
+    old_dir: Optional[Path] = None,
+    move_contents: bool = False,
+) -> tuple[bool, str]:
+    """Valida que `new_dir` sea una carpeta válida y segura para guardar las promociones."""
+    if not str(new_dir).strip():
+        return False, "Debes seleccionar una carpeta válida."
+    if new_dir.exists() and not new_dir.is_dir():
+        return False, f"La ruta indicada es un archivo, no una carpeta:\n{new_dir}"
+
+    if move_contents and old_dir is not None and old_dir.is_dir():
+        old_res = old_dir.resolve()
+        new_res = new_dir.resolve()
+        if new_res != old_res and _is_subpath(new_res, old_res):
+            return (
+                False,
+                "No se pueden mover las carpetas a una subcarpeta dentro de la ubicación actual.\n"
+                "Elige una carpeta independiente o desmarca la opción de mover archivos.",
+            )
+    return True, ""
+
+
+def _merge_move_tree(src: Path, dst: Path) -> tuple[int, int]:
+    """
+    Mueve recursivamente el contenido de `src` dentro de `dst`, fusionando carpetas
+    existentes sin sobrescribir archivos que ya existan en `dst`.
+    Devuelve `(elementos_movidos, archivos_omitidos_por_existir)`.
+    """
+    moved = 0
+    skipped = 0
+    dst.mkdir(parents=True, exist_ok=True)
+
+    for item in list(src.iterdir()):
+        target = dst / item.name
+        if item.is_dir():
+            if not target.exists():
+                shutil.move(str(item), str(target))
+                moved += 1
+            elif target.is_dir():
+                m_sub, s_sub = _merge_move_tree(item, target)
+                moved += m_sub
+                skipped += s_sub
+                try:
+                    if not any(item.iterdir()):
+                        item.rmdir()
+                except OSError:
+                    pass
+            else:
+                skipped += 1
+        else:
+            if target.exists():
+                skipped += 1
+            else:
+                shutil.move(str(item), str(target))
+                moved += 1
+    return moved, skipped
+
+
+def move_promociones_contents(src_dir: Path, dst_dir: Path) -> tuple[int, int]:
+    """
+    Mueve las carpetas de zonas/promociones y archivos existentes desde `src_dir`
+    hacia `dst_dir` de forma segura (fusionando subcarpetas sin sobrescribir archivos).
+    Devuelve `(elementos_movidos, archivos_omitidos)`.
+    """
+    ok, err = validate_input_dir_change(dst_dir, old_dir=src_dir, move_contents=True)
+    if not ok:
+        raise ValueError(err)
+
+    src_res = src_dir.resolve()
+    dst_res = dst_dir.resolve()
+    if src_res == dst_res or not src_res.is_dir():
+        dst_res.mkdir(parents=True, exist_ok=True)
+        return 0, 0
+
+    return _merge_move_tree(src_res, dst_res)
+
+
 def read_gemini_api_key(env_file: Path = ENV_FILE) -> str:
     """Lee `GEMINI_API_KEY` desde `.env` o desde las variables de entorno."""
     if env_file.is_file():
