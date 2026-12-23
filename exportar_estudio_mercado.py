@@ -831,9 +831,10 @@ def export_viviendas_to_estudio_mercado(
     codigo_promocion: str,
     zona_nombre: str,
     promocion_nombre: str,
-    html_download_date: date,
+    html_download_date: Optional[date],
     excel_path: Path,
     logger: Optional[logging.Logger] = None,
+    skip_historial: bool = False,
 ) -> dict[str, int]:
     """
     Inserta en `PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx` las viviendas extraídas
@@ -842,7 +843,8 @@ def export_viviendas_to_estudio_mercado(
         (sin sobrescribir `PRECIO BRUTO`, cuya fórmula lo toma de `HISTORIAL PRECIOS`).
       - En `HISTORIAL PRECIOS` (penúltima fila, antes de totales): fecha de descarga del HTML,
         `CÓDIGO PROMOCIÓN`, `APT` (`<PORTAL>-<ALTURA><LETRA>`), `PRECIO` (precio bruto en €)
-        y todas las fórmulas de la fila anterior.
+        y todas las fórmulas de la fila anterior. Si `skip_historial=True` (modo `plano-solo`),
+        no se modifica `HISTORIAL PRECIOS`.
 
     Devuelve `{"apt_added", "apt_skipped", "hist_added", "hist_skipped"}`.
     """
@@ -878,14 +880,15 @@ def export_viviendas_to_estudio_mercado(
             "Ciérralo en Excel y vuelve a ejecutar."
         ) from exc
 
+    effective_date = html_download_date or date.today()
     cod_promo = codigo_promocion.strip().upper()
     zona_upper = re.sub(r"\s+", " ", zona_nombre.strip()).upper()
     promo_upper = re.sub(r"\s+", " ", promocion_nombre.strip()).upper()
-    fecha_serial = excel_date_serial(html_download_date)
+    fecha_serial = excel_date_serial(effective_date)
     cod_fecha = (
-        html_download_date.year * 10000
-        + html_download_date.month * 100
-        + html_download_date.day
+        effective_date.year * 10000
+        + effective_date.month * 100
+        + effective_date.day
     )
 
     with zipfile.ZipFile(excel_path, "r") as zin:
@@ -1032,8 +1035,13 @@ def export_viviendas_to_estudio_mercado(
                 hist_cod_vivienda = cod_vivienda
 
             # 2. Decidir inserción en HISTORIAL PRECIOS:
+            #    - Si `skip_historial=True` (modo plano-solo sin precio) -> se omite siempre.
             #    - Si la vivienda es nueva (o sin historial previo) y tiene precio -> se añade.
             #    - Si la vivienda ya existía -> SOLO se añade si el precio ha cambiado.
+            if skip_historial:
+                stats["hist_skipped"] += 1
+                continue
+
             precio_cmp = round(precio_bruto_val, 2) if precio_bruto_val is not None else None
             hist_viv_canon = _canon_cod_vivienda(hist_cod_vivienda)
             hist_exact_key = (fecha_serial, hist_viv_canon, precio_cmp)
@@ -1048,7 +1056,7 @@ def export_viviendas_to_estudio_mercado(
             elif hist_exact_key in hist_exact_keys:
                 log.info(
                     "  HISTORIAL PRECIOS: registro ya existente (%s, %s, %s €); omitido.",
-                    html_download_date.isoformat(),
+                    effective_date.isoformat(),
                     hist_cod_vivienda,
                     precio_cmp,
                 )
@@ -1173,7 +1181,7 @@ def export_viviendas_to_estudio_mercado(
             terr_est = _calc_precio_est_terr_jard(item["sup_terr"])
             cached_map: dict[str, Any] = {
                 "P": terr_est,
-                "Q": item["precio_bruto"],
+                "Q": None if skip_historial else item["precio_bruto"],
             }
             for col in ("P", "Q", "R", "S", "T", "U", "V", "W"):
                 if col in apt_formulas:
@@ -1246,9 +1254,9 @@ def export_viviendas_to_estudio_mercado(
 
             cells = [
                 _build_value_cell("B", r, fecha_serial, hist_styles, ss_alloc, has_ss),
-                _build_formula_cell("C", r, f_c, hist_styles, cached_value=html_download_date.year),
-                _build_formula_cell("D", r, f_d, hist_styles, cached_value=html_download_date.month),
-                _build_formula_cell("E", r, f_e, hist_styles, cached_value=html_download_date.day),
+                _build_formula_cell("C", r, f_c, hist_styles, cached_value=effective_date.year),
+                _build_formula_cell("D", r, f_d, hist_styles, cached_value=effective_date.month),
+                _build_formula_cell("E", r, f_e, hist_styles, cached_value=effective_date.day),
                 _build_formula_cell("F", r, f_f, hist_styles, cached_value=cod_fecha),
                 _build_value_cell("G", r, item["cod_promo"], hist_styles, ss_alloc, has_ss),
                 _build_formula_cell("H", r, f_h, hist_styles, cached_value=zona_upper),
@@ -1269,7 +1277,7 @@ def export_viviendas_to_estudio_mercado(
             log.info(
                 "  HISTORIAL PRECIOS: fila %d preparada (%s | %s | %s €).",
                 r,
-                html_download_date.isoformat(),
+                effective_date.isoformat(),
                 item["cod_vivienda"],
                 item["precio_bruto"],
             )
@@ -1317,12 +1325,14 @@ def export_viviendas_to_estudio_mercado(
         tmp_path = Path(tmp_name)
 
         replacements: dict[str, bytes] = {
-            apt_sheet_path: new_apt_sheet_xml.encode("utf-8"),
-            apt_table_path: new_apt_table_xml.encode("utf-8"),
-            hist_sheet_path: new_hist_sheet_xml.encode("utf-8"),
-            hist_table_path: new_hist_table_xml.encode("utf-8"),
             "xl/workbook.xml": new_wb_xml.encode("utf-8"),
         }
+        if apt_new_rows_xml:
+            replacements[apt_sheet_path] = new_apt_sheet_xml.encode("utf-8")
+            replacements[apt_table_path] = new_apt_table_xml.encode("utf-8")
+        if hist_new_rows_xml:
+            replacements[hist_sheet_path] = new_hist_sheet_xml.encode("utf-8")
+            replacements[hist_table_path] = new_hist_table_xml.encode("utf-8")
         if has_ss:
             replacements[ss_path] = new_ss_xml.encode("utf-8")
 

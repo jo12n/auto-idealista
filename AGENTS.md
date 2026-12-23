@@ -12,7 +12,8 @@ El desarrollo se está realizando **por partes**, manteniendo el código simple,
 - `procesar_html.bat` — Lanzador principal en Windows. Activa el entorno virtual `.venv`, ejecuta `python -u procesar_html.py` y muestra una pausa al finalizar.
 - `procesar_html.py` — Script principal interactivo. Permite elegir un `.html`/`.htm` de `html_entrada/`, crea la subcarpeta de salida, genera/actualiza `<nombre>.txt`, descarga los planos de piso, ejecuta `extraer_planos_glm.py`, llama a `estructurar_vivienda_gemini.py` y vuelca los datos extraídos en `obra_nueva.xlsx`.
 - `extraer_planos_glm.py` — Pipeline local 100 % CPU de OCR sobre planos inmobiliarios (`.webp`, `.png`, `.jpg`) usando `rapidocr-onnxruntime` (recortes espaciales) y `GLM-OCR` cuantizado (`Q8_0` GGUF vía Ollama o `llama_cpp_bin/llama-server.exe`), generando `salida_ocr/<codigo>_superficies.png`, `salida_ocr/<codigo>_portal.png` y `salida_ocr/<codigo>_datos.json` dentro de la carpeta de la vivienda.
-- `estructurar_vivienda_gemini.py` — Envía cada `*_datos.json` (OCR) junto con el `.txt` de la vivienda a Google AI Studio (`gemini-4-hydrogen`, `thinking_level="low"`, `response_schema`), leyendo `GEMINI_API_KEY` desde `.env` mediante `python-dotenv` y guardando `salida_gemini/<codigo>_gemini.json`.
+- `estructurar_vivienda_gemini.py` — Envía cada `*_datos.json` (OCR) junto con el `.txt` de la vivienda a Google AI Studio (`thinking_level="low"`, `response_schema`), leyendo `GEMINI_API_KEY` desde `.env` mediante `python-dotenv` y guardando `salida_gemini/<codigo>_gemini.json`.
+- `procesar_plano_solo.py` — Pipeline dedicado para viviendas con **solo plano** (sin HTML ni precio) ubicadas en `html_entrada/<ZONA>/<PROMOCIÓN>/plano-solo/`. Ejecuta `extraer_planos_glm.py`, llama a Gemini con un prompt y `response_schema` paralelos específicos de solo-plano (sin precio y dejando vacíos los campos ausentes) y vuelca los resultados en `APT INFO` sin escribir en `HISTORIAL PRECIOS`.
 - `.env` / `.env.example` / `.gitignore` — Gestión segura de la clave `GEMINI_API_KEY` (excluida de Git).
 - `models/` — Pesos cuantizados oficiales de `GLM-OCR` (`GLM-OCR-Q8_0.gguf` y `mmproj-GLM-OCR-Q8_0.gguf` de `ggml-org/GLM-OCR-GGUF`).
 - `llama_cpp_bin/` — Binarios oficiales de `llama.cpp` para Windows CPU x64 (`llama-server.exe` y DLLs con selección dinámica de CPU/AVX2).
@@ -48,7 +49,7 @@ En las páginas guardadas de Idealista:
 
 ## Comportamiento actual de `procesar_html.py`
 
-1. Al arrancar, revisa automáticamente la hoja `PROMOCIONES` del Excel (`obra_nueva.xlsx` o `PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx`) y crea dentro de `html_entrada/` cualquier carpeta de `ZONA` o subcarpeta de `PROMOCIÓN` nueva que falte.
+1. Al arrancar, revisa automáticamente la hoja `PROMOCIONES` del Excel (`obra_nueva.xlsx` o `PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx`) y crea dentro de `html_entrada/` cualquier carpeta de `ZONA`, subcarpeta de `PROMOCIÓN` y su subcarpeta `plano-solo/` nueva que falte. Al procesar promociones seleccionadas, procesa tanto los `.html`/`.htm` de cada promoción como las imágenes de su carpeta `plano-solo/` (delegando estas últimas en `procesar_plano_solo.py`).
 2. Lista todos los archivos `.html` y `.htm` de `html_entrada/` y muestra un menú numerado en consola (con opción `0` para salir).
    - También admite ejecución no interactiva para pruebas: `python procesar_html.py --file morelia.html`.
 2. Al elegir un archivo (por ejemplo `morelia.html`):

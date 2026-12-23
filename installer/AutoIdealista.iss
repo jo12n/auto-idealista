@@ -9,7 +9,7 @@
 ; =============================================================================
 
 #define MyAppName "Auto-Idealista"
-#define MyAppVersion "1.4.1"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "Auto-Idealista"
 #define MyExcelFilename "PLURIFAMILIARES - ESTUDIO DE MERCADO 2025.xlsx"
 #define MyPromosFolderName "promociones auto-idealista"
@@ -55,6 +55,7 @@ Source: "..\procesar_html.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\interfaz_promociones.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\extraer_planos_glm.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\estructurar_vivienda_gemini.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\procesar_plano_solo.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\exportar_estudio_mercado.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion

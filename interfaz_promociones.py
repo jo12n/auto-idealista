@@ -43,6 +43,8 @@ from app_paths import (
     ENV_FILE,
     GUIDE_PDF_PATH,
     LOGS_DIR,
+    PLANO_IMAGE_EXTENSIONS,
+    PLANO_SOLO_FOLDER_NAME,
     create_default_excel_copy,
     get_configured_excel_path,
     has_promociones_content,
@@ -94,6 +96,20 @@ def list_html_files_in_dir(folder: Path) -> list[Path]:
     )
 
 
+def list_plano_solo_files_in_dir(promo_folder: Path) -> list[Path]:
+    plano_dir = promo_folder / PLANO_SOLO_FOLDER_NAME
+    if not plano_dir.is_dir():
+        return []
+    return sorted(
+        [
+            p
+            for p in plano_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in PLANO_IMAGE_EXTENSIONS
+        ],
+        key=lambda p: p.name.lower(),
+    )
+
+
 @dataclass
 class ZonaInfo:
     codigo: str
@@ -110,10 +126,15 @@ class PromocionInfo:
     nombre: str
     carpeta: Path
     html_files: list[Path] = field(default_factory=list)
+    plano_solo_files: list[Path] = field(default_factory=list)
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.codigo_zona, _norm_key(self.nombre))
+
+    @property
+    def has_files(self) -> bool:
+        return bool(self.html_files or self.plano_solo_files)
 
 
 def _zona_sort_key(codigo: str) -> tuple[int, str]:
@@ -280,6 +301,7 @@ def load_catalog_from_excel(
 
             promo_dir = input_dir / zona_folder_name / promo_folder_name
             html_files = list_html_files_in_dir(promo_dir)
+            plano_solo_files = list_plano_solo_files_in_dir(promo_dir)
 
             promociones.append(
                 PromocionInfo(
@@ -290,6 +312,7 @@ def load_catalog_from_excel(
                     nombre=promo_name,
                     carpeta=promo_dir,
                     html_files=html_files,
+                    plano_solo_files=plano_solo_files,
                 )
             )
     finally:
@@ -725,10 +748,11 @@ def add_promocion_to_excel(
                 pass
         raise
 
-    # Crear carpeta física en html_entrada/<ZONA>/<PROMOCIÓN>/
+    # Crear carpeta física en html_entrada/<ZONA>/<PROMOCIÓN>/ y su subcarpeta plano-solo/
     zona_dir = input_dir / clean_folder_name(zona_upper)
     promo_dir = zona_dir / folder_promo
     promo_dir.mkdir(parents=True, exist_ok=True)
+    (promo_dir / PLANO_SOLO_FOLDER_NAME).mkdir(parents=True, exist_ok=True)
 
     new_promo = PromocionInfo(
         codigo=cod_promo,
@@ -738,6 +762,7 @@ def add_promocion_to_excel(
         nombre=clean_name,
         carpeta=promo_dir,
         html_files=list_html_files_in_dir(promo_dir),
+        plano_solo_files=list_plano_solo_files_in_dir(promo_dir),
     )
     if logger:
         logger.info(
@@ -2087,7 +2112,7 @@ class PromocionesSelectorApp:
 
         tk.Button(
             right_top,
-            text="Solo con HTML",
+            text="Solo con archivos",
             font=("Segoe UI", 8, "bold"),
             bg=BADGE_OK_BG,
             fg=BADGE_OK_FG,
@@ -2209,7 +2234,7 @@ class PromocionesSelectorApp:
 
         if auto_select_zones_with_html and not self.selected_zonas:
             for p in self.promociones:
-                if p.html_files:
+                if p.has_files:
                     self.selected_zonas.add(p.codigo_zona)
 
         self._render_zonas()
@@ -2240,6 +2265,8 @@ class PromocionesSelectorApp:
         for z in self.zonas:
             promos_z = self._promos_for_zona(z.codigo)
             html_count = sum(len(p.html_files) for p in promos_z)
+            planos_count = sum(len(p.plano_solo_files) for p in promos_z)
+            has_any = (html_count + planos_count) > 0
             is_sel = z.codigo in self.selected_zonas
 
             var = tk.BooleanVar(value=is_sel)
@@ -2277,13 +2304,16 @@ class PromocionesSelectorApp:
             )
             name_lbl.pack(side="left", fill="x", expand=True, padx=(4, 6))
 
-            badge_bg = BADGE_OK_BG if html_count > 0 else BADGE_EMPTY_BG
-            badge_fg = BADGE_OK_FG if html_count > 0 else BADGE_EMPTY_FG
-            badge_txt = f"{len(promos_z)} prom. · {html_count} HTML"
+            badge_bg = BADGE_OK_BG if has_any else BADGE_EMPTY_BG
+            badge_fg = BADGE_OK_FG if has_any else BADGE_EMPTY_FG
+            if planos_count > 0:
+                badge_txt = f"{len(promos_z)} prom. · {html_count} HTML · {planos_count} pl."
+            else:
+                badge_txt = f"{len(promos_z)} prom. · {html_count} HTML"
             badge = tk.Label(
                 row,
                 text=badge_txt,
-                font=("Segoe UI", 8, "bold" if html_count > 0 else "normal"),
+                font=("Segoe UI", 8, "bold" if has_any else "normal"),
                 bg=badge_bg,
                 fg=badge_fg,
                 padx=7,
@@ -2456,12 +2486,20 @@ class PromocionesSelectorApp:
                 open_btn.pack(side="right", padx=(4, 0))
 
                 n_html = len(p.html_files)
-                b_bg = BADGE_OK_BG if n_html > 0 else BADGE_EMPTY_BG
-                b_fg = BADGE_OK_FG if n_html > 0 else BADGE_EMPTY_FG
+                n_planos = len(p.plano_solo_files)
+                has_any = (n_html + n_planos) > 0
+                b_bg = BADGE_OK_BG if has_any else BADGE_EMPTY_BG
+                b_fg = BADGE_OK_FG if has_any else BADGE_EMPTY_FG
+                if n_html > 0 and n_planos > 0:
+                    badge_text = f"{n_html} HTML · {n_planos} plano" if n_planos == 1 else f"{n_html} HTML · {n_planos} planos"
+                elif n_planos > 0:
+                    badge_text = f"{n_planos} plano-solo" if n_planos == 1 else f"{n_planos} planos-solo"
+                else:
+                    badge_text = f"{n_html} HTML"
                 badge = tk.Label(
                     row,
-                    text=f"{n_html} HTML",
-                    font=("Segoe UI", 8, "bold" if n_html > 0 else "normal"),
+                    text=badge_text,
+                    font=("Segoe UI", 8, "bold" if has_any else "normal"),
                     bg=b_bg,
                     fg=b_fg,
                     padx=8,
@@ -2535,7 +2573,7 @@ class PromocionesSelectorApp:
 
     def _select_visible_with_html(self) -> None:
         for p in self._visible_promos():
-            if p.html_files:
+            if p.has_files:
                 self.selected_promos.add(p.key)
             else:
                 self.selected_promos.discard(p.key)
@@ -2555,10 +2593,14 @@ class PromocionesSelectorApp:
         selected = self._get_selected_promocion_objects()
         n_promos = len(selected)
         n_html = sum(len(p.html_files) for p in selected)
+        n_planos = sum(len(p.plano_solo_files) for p in selected)
         n_zonas = len(self.selected_zonas)
 
         self.summary_lbl.configure(
-            text=f"Zonas: {n_zonas}  ·  Promociones seleccionadas: {n_promos}  ·  Archivos HTML: {n_html}"
+            text=(
+                f"Zonas: {n_zonas}  ·  Promociones: {n_promos}  ·  "
+                f"HTML: {n_html}  ·  Planos solos: {n_planos}"
+            )
         )
         if n_promos > 0:
             self.process_btn.configure(state="normal", bg=ACCENT_BLUE)
@@ -2859,17 +2901,20 @@ class PromocionesSelectorApp:
             if not self.excel_path.is_file() or not read_gemini_api_key(ENV_FILE):
                 return
 
-        # Re-escanear HTMLs justo antes de confirmar por si el usuario copió ficheros
+        # Re-escanear HTMLs y planos-solo justo antes de confirmar por si el usuario copió ficheros
         for p in selected:
             p.html_files = list_html_files_in_dir(p.carpeta)
+            p.plano_solo_files = list_plano_solo_files_in_dir(p.carpeta)
 
         total_html = sum(len(p.html_files) for p in selected)
-        if total_html == 0:
+        total_planos = sum(len(p.plano_solo_files) for p in selected)
+        if total_html == 0 and total_planos == 0:
             messagebox.showwarning(
-                "Sin archivos HTML",
-                "Ninguna de las promociones seleccionadas contiene archivos .html/.htm.\n\n"
+                "Sin archivos para procesar",
+                "Ninguna de las promociones seleccionadas contiene archivos .html/.htm ni "
+                f"imágenes de planos en '{PLANO_SOLO_FOLDER_NAME}'.\n\n"
                 "Usa el icono 📂 junto a una promoción para abrir su carpeta, guarda ahí "
-                "los HTML de Idealista y pulsa '↻ Actualizar'.",
+                f"los HTML de Idealista o los planos en '{PLANO_SOLO_FOLDER_NAME}' y pulsa '↻ Actualizar'.",
                 parent=self.root,
             )
             self._render_zonas()

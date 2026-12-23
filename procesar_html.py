@@ -30,7 +30,12 @@ from typing import Any, Callable, Optional
 
 from openpyxl import Workbook, load_workbook
 
-from app_paths import get_app_dir, get_configured_excel_path, get_configured_input_dir
+from app_paths import (
+    PLANO_SOLO_FOLDER_NAME,
+    get_app_dir,
+    get_configured_excel_path,
+    get_configured_input_dir,
+)
 from estructurar_vivienda_gemini import OUTPUT_KEYS as GEMINI_OUTPUT_KEYS
 from estructurar_vivienda_gemini import procesar_carpeta_gemini
 from exportar_estudio_mercado import (
@@ -45,6 +50,7 @@ from interfaz_promociones import (
     run_processing_with_progress_gui,
     select_promociones_gui,
 )
+from procesar_plano_solo import list_plano_solo_files, process_plano_solo_dir
 
 BASE_DIR = get_app_dir()
 INPUT_DIR = BASE_DIR / "html_entrada"
@@ -132,6 +138,7 @@ def sync_promociones_folders(
 
     zonas_nuevas = 0
     promos_nuevas = 0
+    planos_solo_nuevos = 0
     try:
         ws = wb[sheet_name]
         zona_col: Optional[int] = None
@@ -183,20 +190,27 @@ def sync_promociones_folders(
                     p_dir.mkdir(parents=True, exist_ok=True)
                     promos_nuevas += 1
                     logger.info("  Nueva carpeta PROMOCIÓN creada: %s / %s", z_name, p_name)
+                plano_solo_dir = p_dir / PLANO_SOLO_FOLDER_NAME
+                if not plano_solo_dir.exists():
+                    plano_solo_dir.mkdir(parents=True, exist_ok=True)
+                    planos_solo_nuevos += 1
     finally:
         wb.close()
 
-    if zonas_nuevas > 0 or promos_nuevas > 0:
+    if zonas_nuevas > 0 or promos_nuevas > 0 or planos_solo_nuevos > 0:
         logger.info(
-            "Sincronización hoja '%s' (%s): +%d zona(s) y +%d promoción(es) nueva(s).",
+            "Sincronización hoja '%s' (%s): +%d zona(s), +%d promoción(es) y +%d carpeta(s) '%s' nueva(s).",
             sheet_name,
             source_excel.name,
             zonas_nuevas,
             promos_nuevas,
+            planos_solo_nuevos,
+            PLANO_SOLO_FOLDER_NAME,
         )
     else:
         logger.info(
-            "Carpetas de ZONA/PROMOCIÓN al día (sin novedades en '%s' de %s).",
+            "Carpetas de ZONA/PROMOCIÓN/%s al día (sin novedades en '%s' de %s).",
+            PLANO_SOLO_FOLDER_NAME,
             sheet_name,
             source_excel.name,
         )
@@ -774,43 +788,57 @@ def process_selected_promociones(
     on_model_error: Optional[Callable[[str, str], Optional[str]]] = None,
 ) -> int:
     """
-    Recorre todas las promociones seleccionadas y procesa todos los archivos
-    `.html`/`.htm` que contengan sus carpetas.
+    Recorre todas las promociones seleccionadas y procesa:
+      1. Todos los archivos `.html`/`.htm` en sus carpetas.
+      2. Todas las carpetas `plano-solo/` que contengan imágenes de planos (mediante
+         `procesar_plano_solo.py`, sin precio y dejando vacíos los campos faltantes).
     """
-    tasks: list[tuple[PromocionInfo, Path]] = []
+    html_tasks: list[tuple[PromocionInfo, Path]] = []
+    plano_solo_tasks: list[tuple[PromocionInfo, Path, int]] = []
     empty_promos = 0
 
     for promo in promociones:
         html_files = list_html_files(promo.carpeta)
-        if not html_files:
+        plano_solo_files = list_plano_solo_files(promo.carpeta)
+        if not html_files and not plano_solo_files:
             logger.warning(
-                "La promoción '%s / %s' no contiene archivos .html/.htm en %s; se omite.",
+                "La promoción '%s / %s' no contiene archivos .html/.htm ni planos en '%s' (%s); se omite.",
                 promo.zona,
                 promo.nombre,
+                PLANO_SOLO_FOLDER_NAME,
                 promo.carpeta,
             )
             empty_promos += 1
             continue
         for html_path in html_files:
-            tasks.append((promo, html_path))
+            html_tasks.append((promo, html_path))
+        if plano_solo_files:
+            plano_solo_tasks.append((promo, promo.carpeta / PLANO_SOLO_FOLDER_NAME, len(plano_solo_files)))
 
-    if not tasks:
-        logger.warning("No hay archivos .html/.htm para procesar en las promociones seleccionadas.")
+    if not html_tasks and not plano_solo_tasks:
+        logger.warning(
+            "No hay archivos .html/.htm ni planos en '%s' para procesar en las promociones seleccionadas.",
+            PLANO_SOLO_FOLDER_NAME,
+        )
         return 0
 
+    total_plano_imgs = sum(n for _, _, n in plano_solo_tasks)
     logger.info(
-        "Iniciando procesamiento por lotes: %d promoción(es) seleccionada(s), %d archivo(s) HTML a procesar.",
+        "Iniciando procesamiento por lotes: %d promoción(es) seleccionada(s) | %d archivo(s) HTML | %d carpeta(s) %s (%d plano(s)).",
         len(promociones),
-        len(tasks),
+        len(html_tasks),
+        len(plano_solo_tasks),
+        PLANO_SOLO_FOLDER_NAME,
+        total_plano_imgs,
     )
 
-    ok_count = 0
-    error_count = 0
-    for idx, (promo, html_path) in enumerate(tasks, start=1):
+    ok_html = 0
+    err_html = 0
+    for idx, (promo, html_path) in enumerate(html_tasks, start=1):
         logger.info(
-            "=== [%d/%d] [%s] %s / %s -> %s ===",
+            "=== [HTML %d/%d] [%s] %s / %s -> %s ===",
             idx,
-            len(tasks),
+            len(html_tasks),
             promo.codigo,
             promo.zona,
             promo.nombre,
@@ -825,19 +853,49 @@ def process_selected_promociones(
             on_model_error=on_model_error,
         )
         if rc == 0:
-            ok_count += 1
+            ok_html += 1
         else:
-            error_count += 1
+            err_html += 1
+
+    ok_plano_solo = 0
+    err_plano_solo = 0
+    for idx, (promo, plano_dir, n_imgs) in enumerate(plano_solo_tasks, start=1):
+        logger.info(
+            "=== [PLANO-SOLO %d/%d] [%s] %s / %s -> %s (%d plano(s)) ===",
+            idx,
+            len(plano_solo_tasks),
+            promo.codigo,
+            promo.zona,
+            promo.nombre,
+            PLANO_SOLO_FOLDER_NAME,
+            n_imgs,
+        )
+        rc = process_plano_solo_dir(
+            plano_solo_dir=plano_dir,
+            logger=logger,
+            promocion=promo,
+            estudio_excel_path=estudio_excel_path,
+            input_dir=input_dir,
+            on_model_error=on_model_error,
+        )
+        if rc == 0:
+            ok_plano_solo += 1
+        else:
+            err_plano_solo += 1
 
     logger.info(
-        "Resumen global: promociones=%d (sin HTML=%d) | HTML procesados=%d (OK=%d, errores=%d).",
+        "Resumen global: promociones=%d (vacías=%d) | HTML=%d (OK=%d, errores=%d) | %s=%d (OK=%d, errores=%d).",
         len(promociones),
         empty_promos,
-        len(tasks),
-        ok_count,
-        error_count,
+        len(html_tasks),
+        ok_html,
+        err_html,
+        PLANO_SOLO_FOLDER_NAME,
+        len(plano_solo_tasks),
+        ok_plano_solo,
+        err_plano_solo,
     )
-    return 1 if error_count > 0 else 0
+    return 1 if (err_html > 0 or err_plano_solo > 0) else 0
 
 
 def parse_args() -> argparse.Namespace:

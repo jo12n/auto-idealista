@@ -111,7 +111,8 @@ Se abrirá la ventana de Windows **"Guardar como"**. Haz exactamente estos 3 pas
     └── promociones auto-idealista
          └── <ZONA>                (por ejemplo: MADRID, VALENCIA, MÁLAGA...)
               └── <PROMOCIÓN>      (por ejemplo: RESIDENCIAL MORELIA)
-                   └── anuncio_1.html   <-- ¡Guárdalo aquí dentro!
+                   ├── anuncio_1.html   <-- Anuncios HTML completos de Idealista
+                   └── plano-solo/      <-- Imágenes de planos sueltos (sin HTML ni precio)
    ```
 
    > **Truco para no equivocarte de carpeta:** si tienes Auto-Idealista abierto, al lado de cada promoción verás el icono de carpeta **`📂`**. Si haces clic en él, Windows te abre directamente la carpeta exacta de esa promoción.
@@ -125,6 +126,9 @@ Se abrirá la ventana de Windows **"Guardar como"**. Haz exactamente estos 3 pas
 
 > **¿Cómo sabe el programa la fecha del precio?**
 > Auto-Idealista lee automáticamente la **fecha en la que guardaste el archivo HTML** y la anota en la pestaña **`HISTORIAL PRECIOS`** de tu Excel. Por eso conviene guardar los HTML el mismo día en que revisas los precios.
+
+> **¿Tienes viviendas de las que solo dispones del plano (sin anuncio HTML ni precio)?**
+> Dentro de cada carpeta de promoción encontrarás una subcarpeta llamada **`plano-solo`**. Copia ahí las imágenes de los planos (`.jpg`, `.png` o `.webp`). Al procesar la promoción, Auto-Idealista analizará esos planos mediante OCR + Gemini (sin precio), rellenará en **`APT INFO`** los datos que figuren en el plano (portal, planta, letra, dormitorios, superficies, etc.), dejará vacíos los campos que falten y **no añadirá ningún registro en `HISTORIAL PRECIOS`**.
 
 ---
 
@@ -153,7 +157,7 @@ Haz doble clic en el acceso directo **`Auto-Idealista`** de tu Escritorio (o bú
 #### Panel derecho: `2. PROMOCIONES`
 - Muestra las promociones de las zonas que hayas marcado a la izquierda.
 - Usa el cuadro **`Filtrar:`** para escribir parte del nombre y encontrar una promoción al instante.
-- Pulsa **`Solo con HTML`** para marcar automáticamente todas las promociones que tienen archivos descargados listos para procesar.
+- Pulsa **`Solo con archivos`** para marcar automáticamente todas las promociones que tienen archivos HTML o imágenes en `plano-solo` listos para procesar.
 - El icono **`📂`** al lado de cada promoción abre su carpeta en Windows para ver o guardar sus HTML.
 
 ### 4.2. Procesar los anuncios y rellenar el Excel
